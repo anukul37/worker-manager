@@ -8,6 +8,9 @@
     return global.APP_CONFIG || {};
   };
 
+  const DEMO_FLAG = "changthai_force_demo";
+  const DEFAULT_PHASES = ["งานดิน/ฐานราก", "โครงสร้าง ค.ส.ล.", "ก่ออิฐ/ฉาบปูน", "กระเบื้อง/สถาปัตย์", "ระบบไฟ/ประปา"];
+
   function storageGet(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
@@ -21,7 +24,12 @@
     localStorage.setItem(key, value);
   }
 
+  function forceDemo() {
+    return storageGet(DEMO_FLAG, "") === "1";
+  }
+
   function getGasUrl() {
+    if (forceDemo()) return "";
     const override = storageGet(cfg().URL_KEY || "changthai_gas_url", "");
     if (override && override.trim()) return override.trim();
     return (cfg().GAS_WEB_APP_URL || "").trim();
@@ -38,11 +46,13 @@
   }
 
   function saveConnection(url, token) {
+    localStorage.removeItem(DEMO_FLAG);
     storageSet(cfg().URL_KEY || "changthai_gas_url", (url || "").trim());
     storageSet(cfg().TOKEN_KEY || "changthai_api_token", (token || "").trim());
   }
 
   function clearConnection() {
+    localStorage.setItem(DEMO_FLAG, "1");
     localStorage.removeItem(cfg().URL_KEY || "changthai_gas_url");
     localStorage.removeItem(cfg().TOKEN_KEY || "changthai_api_token");
   }
@@ -51,17 +61,70 @@
     return cfg().STORAGE_KEY || "changthai_workforce_v1";
   }
 
+  function defaultPhases(progress) {
+    const n = Number(progress) || 0;
+    return DEFAULT_PHASES.map(function (name, i) {
+      const bump = [30, 10, -5, -25, -15][i];
+      return { name: name, progress: Math.max(0, Math.min(100, n + bump)), custom: false };
+    });
+  }
+
+  function normalizeSite(site) {
+    if (!site) return site;
+    if (!Array.isArray(site.phases) || !site.phases.length) {
+      site.phases = site.type === "construction" ? defaultPhases(site.progress) : [];
+    } else {
+      site.phases = site.phases.map(function (p) {
+        return {
+          name: p.name,
+          progress: Number(p.progress) || 0,
+          custom: p.custom === true || DEFAULT_PHASES.indexOf(p.name) < 0
+        };
+      });
+    }
+    return site;
+  }
+
+  function ensureShape(data) {
+    data = data || {};
+    data.sites = (data.sites || []).map(normalizeSite);
+    data.teams = data.teams || [];
+    data.workers = data.workers || [];
+    data.attendance = data.attendance || [];
+    data.contracts = data.contracts || [];
+    data.milestones = data.milestones || [];
+    data.variations = data.variations || [];
+    data.progressLogs = data.progressLogs || [];
+    data.advances = data.advances || [];
+    data.teamLogs = data.teamLogs || [];
+    data.confirmations = data.confirmations || {};
+    data.transactions = data.transactions || [];
+    data.categories = data.categories && data.categories.length ? data.categories : (global.MockData.defaultCategories ? global.MockData.defaultCategories() : []);
+    data.accounts = data.accounts && data.accounts.length ? data.accounts : (global.MockData.defaultAccounts ? global.MockData.defaultAccounts() : []);
+    return data;
+  }
+
   function loadDemo() {
     try {
       const raw = localStorage.getItem(demoKey());
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.workers && parsed.workers.length) return parsed;
+        if (parsed && parsed.workers && parsed.workers.length) {
+          const shaped = ensureShape(parsed);
+          if (!parsed.transactions || !parsed.categories || !parsed.accounts) {
+            const seed = global.MockData.createSeed();
+            if (!parsed.transactions) shaped.transactions = seed.transactions || [];
+            if (!parsed.categories) shaped.categories = seed.categories || [];
+            if (!parsed.accounts) shaped.accounts = seed.accounts || [];
+            saveDemo(shaped);
+          }
+          return shaped;
+        }
       }
     } catch (err) {
       console.warn("demo load failed", err);
     }
-    const seed = global.MockData.createSeed();
+    const seed = ensureShape(global.MockData.createSeed());
     saveDemo(seed);
     return seed;
   }
@@ -93,20 +156,187 @@
     return global.MockData.wageOf(rate, status, ot);
   }
 
+  function workerSeq(value) {
+    const m = String(value || "").match(/(\d+)\s*$/);
+    return m ? parseInt(m[1], 10) || 0 : 0;
+  }
+
   function nextWorkerCode(data) {
+    const used = {};
     let max = 0;
     (data.workers || []).forEach(function (w) {
-      const n = parseInt(String(w.code || "").replace(/\D/g, ""), 10);
+      const n = Math.max(workerSeq(w.code), workerSeq(w.id));
       if (n > max) max = n;
+      if (w.code) used[String(w.code)] = true;
+      if (w.id) used[String(w.id)] = true;
     });
-    const seq = Math.max(max + 1, data.nextWorkerSeq || 1);
+    let seq = Math.max(max + 1, 1);
+    let code = "W-" + String(seq).padStart(3, "0");
+    while (used[code]) {
+      seq += 1;
+      code = "W-" + String(seq).padStart(3, "0");
+    }
     data.nextWorkerSeq = seq + 1;
-    return "W-" + String(seq).padStart(3, "0");
+    return code;
+  }
+
+  function siteById(data, id) {
+    return (data.sites || []).find(function (s) { return s.id === id; });
+  }
+
+  function teamById(data, id) {
+    return (data.teams || []).find(function (t) { return t.id === id; });
+  }
+
+  function workerById(data, id, name) {
+    const matches = (data.workers || []).filter(function (w) { return w.id === id; });
+    if (matches.length > 1 && name) {
+      return matches.find(function (w) { return w.name === name; }) || matches[0];
+    }
+    return matches[0];
+  }
+
+  function recalcSiteProgress(site) {
+    if (site.phases && site.phases.length) {
+      site.progress = Math.round(
+        site.phases.reduce(function (s, p) { return s + (Number(p.progress) || 0); }, 0) / site.phases.length
+      );
+    }
+  }
+
+  function upsertAutoTx(data, spec) {
+    data.transactions = data.transactions || [];
+    const idx = data.transactions.findIndex(function (t) {
+      return t.refType === spec.refType && String(t.refId) === String(spec.refId);
+    });
+    if (spec.remove) {
+      if (idx >= 0) data.transactions.splice(idx, 1);
+      return null;
+    }
+    const now = new Date().toISOString();
+    if (idx >= 0) {
+      const row = data.transactions[idx];
+      Object.assign(row, spec, { id: row.id, createdAt: row.createdAt || now, updatedAt: now, source: spec.source || row.source });
+      return row;
+    }
+    const row = Object.assign({
+      id: uid("TX"),
+      counterparty: "",
+      accountId: "ACC-01",
+      slipUrl: "",
+      slipId: "",
+      note: "",
+      createdAt: now,
+      updatedAt: now
+    }, spec);
+    data.transactions.unshift(row);
+    return row;
+  }
+
+  function syncAutoTransactionsLocal(data) {
+    const wageMap = {};
+    (data.attendance || []).forEach(function (a) {
+      const key = a.date + ":" + a.teamId;
+      wageMap[key] = (wageMap[key] || 0) + (Number(a.wage) || 0);
+    });
+    const keepWage = {};
+    Object.keys(wageMap).forEach(function (key) {
+      const amount = wageMap[key];
+      const parts = key.split(":");
+      const team = teamById(data, parts[1]);
+      if (!amount) {
+        upsertAutoTx(data, { refType: "wage", refId: key, remove: true });
+        return;
+      }
+      keepWage[key] = true;
+      upsertAutoTx(data, {
+        date: parts[0],
+        siteId: team ? team.siteId : "",
+        type: "expense",
+        category: "ค่าแรงรายวัน / OT",
+        title: "ค่าแรงทีม " + (team ? team.name : parts[1]) + " วันที่ " + parts[0],
+        amount: amount,
+        status: "settled",
+        source: "auto_wage",
+        refType: "wage",
+        refId: key,
+        accountId: "ACC-02"
+      });
+    });
+    (data.transactions || []).slice().forEach(function (t) {
+      if (t.refType === "wage" && !keepWage[t.refId]) upsertAutoTx(data, { refType: "wage", refId: t.refId, remove: true });
+    });
+
+    (data.advances || []).forEach(function (adv) {
+      if (adv.status === "rejected") {
+        upsertAutoTx(data, { refType: "advance", refId: adv.id, remove: true });
+        return;
+      }
+      const worker = workerById(data, adv.workerId);
+      const team = worker ? teamById(data, worker.teamId) : null;
+      const settled = adv.status === "approved" || adv.status === "deducted";
+      upsertAutoTx(data, {
+        date: String(adv.createdAt || todayIso()).slice(0, 10),
+        siteId: team ? team.siteId : "",
+        type: "expense",
+        category: "เงินเบิกรายคน",
+        title: "เบิกเงิน " + (worker ? worker.name : adv.workerId),
+        counterparty: worker ? worker.name : "",
+        amount: Number(adv.amount) || 0,
+        status: settled ? "settled" : "pending",
+        source: "auto_advance",
+        refType: "advance",
+        refId: adv.id,
+        accountId: "ACC-03",
+        slipUrl: adv.slipPhoto || ""
+      });
+    });
+
+    (data.milestones || []).forEach(function (ms) {
+      if (ms.status !== "paid") {
+        upsertAutoTx(data, { refType: "milestone", refId: ms.id, remove: true });
+        return;
+      }
+      const contract = (data.contracts || []).find(function (c) { return c.id === ms.contractId; });
+      upsertAutoTx(data, {
+        date: ms.paidAt || todayIso(),
+        siteId: contract ? contract.siteId : "",
+        type: "expense",
+        category: "จ่ายงวดทีมเหมา",
+        title: "จ่าย" + ms.name + (contract ? " · " + contract.title : ""),
+        amount: Number(ms.amount) || 0,
+        status: "settled",
+        source: "auto_milestone",
+        refType: "milestone",
+        refId: ms.id,
+        accountId: "ACC-01"
+      });
+    });
+
+    (data.variations || []).forEach(function (vo) {
+      const contract = (data.contracts || []).find(function (c) { return c.id === vo.contractId; });
+      const isReduce = vo.type === "reduce";
+      upsertAutoTx(data, {
+        date: vo.date || todayIso(),
+        siteId: contract ? contract.siteId : "",
+        type: isReduce ? "expense" : "income",
+        category: isReduce ? "ค่าใช้จ่ายอื่น" : "งานเพิ่ม (VO)",
+        title: (isReduce ? "งานลด · " : "งานเพิ่ม · ") + vo.title,
+        amount: Number(vo.amount) || 0,
+        status: "pending",
+        source: "auto_variation",
+        refType: "variation",
+        refId: vo.id,
+        note: vo.note || ""
+      });
+    });
+    return { synced: true };
   }
 
   function applyLocal(data, action, payload) {
     const now = new Date().toISOString();
     payload = payload || {};
+    ensureShape(data);
 
     if (action === "addSite") {
       const site = {
@@ -119,16 +349,7 @@
         headcount: Number(payload.headcount) || 0,
         dueDate: payload.dueDate || "",
         progress: 0,
-        phases:
-          payload.type === "construction"
-            ? [
-                { name: "งานดิน/ฐานราก", progress: 0 },
-                { name: "โครงสร้าง ค.ส.ล.", progress: 0 },
-                { name: "ก่ออิฐ/ฉาบปูน", progress: 0 },
-                { name: "กระเบื้อง/สถาปัตย์", progress: 0 },
-                { name: "ระบบไฟ/ประปา", progress: 0 }
-              ]
-            : []
+        phases: payload.type === "construction" || !payload.type ? defaultPhases(0).map(function (p) { p.progress = 0; return p; }) : []
       };
       data.sites.push(site);
       const team = {
@@ -213,13 +434,13 @@
     }
 
     if (action === "updateWorker") {
-      const worker = data.workers.find(function (w) { return w.id === payload.id; });
+      const worker = workerById(data, payload.id, payload.name);
       if (!worker) throw new Error("ไม่พบคนงาน");
       if (payload.dailyRate != null) worker.dailyRate = Number(payload.dailyRate) || 0;
-      if (payload.teamId) worker.teamId = payload.teamId;
+      if (payload.teamId != null) worker.teamId = payload.teamId;
       if (payload.role) worker.role = payload.role;
       if (payload.phone != null) worker.phone = payload.phone;
-      if (payload.name) worker.name = payload.name;
+      if (payload.name && worker.name !== payload.name && payload.rename) worker.name = payload.name;
       data.teams.forEach(function (team) {
         team.headcount = data.workers.filter(function (w) { return w.teamId === team.id && w.active !== false; }).length;
       });
@@ -229,7 +450,7 @@
     if (action === "saveAttendanceBatch") {
       const date = payload.date || todayIso();
       (payload.records || []).forEach(function (rec) {
-        const worker = data.workers.find(function (w) { return w.id === rec.workerId; });
+        const worker = workerById(data, rec.workerId);
         const rate = worker ? Number(worker.dailyRate) || 0 : 0;
         const status = rec.status || "present";
         const ot = Number(rec.otHours) || 0;
@@ -252,6 +473,7 @@
         data.confirmations = data.confirmations || {};
         data.confirmations[date + "|" + payload.confirmTeamId] = true;
       }
+      syncAutoTransactionsLocal(data);
       return { saved: (payload.records || []).length };
     }
 
@@ -283,9 +505,10 @@
       };
       data.progressLogs.unshift(log);
       if (payload.siteId) {
-        const site = data.sites.find(function (s) { return s.id === payload.siteId; });
+        const site = siteById(data, payload.siteId);
         if (site && payload.percent != null) site.progress = Number(payload.percent) || site.progress;
         if (site && payload.phaseName) {
+          normalizeSite(site);
           const phase = (site.phases || []).find(function (p) { return p.name === payload.phaseName; });
           if (phase && payload.phaseProgress != null) phase.progress = Number(payload.phaseProgress) || 0;
         }
@@ -311,6 +534,7 @@
         updatedAt: now
       };
       data.advances.unshift(adv);
+      syncAutoTransactionsLocal(data);
       return { advance: adv };
     }
 
@@ -319,6 +543,7 @@
       if (!adv) throw new Error("ไม่พบรายการเบิก");
       adv.status = payload.status;
       adv.updatedAt = now;
+      syncAutoTransactionsLocal(data);
       return { advance: adv };
     }
 
@@ -331,6 +556,7 @@
           count += 1;
         }
       });
+      syncAutoTransactionsLocal(data);
       return { count: count };
     }
 
@@ -351,6 +577,7 @@
         contract.progress = all.length ? Math.round((done / all.length) * 100) : contract.progress;
         contract.status = done === all.length && all.length ? "completed" : "active";
       }
+      syncAutoTransactionsLocal(data);
       return { milestone: ms, contract: contract };
     }
 
@@ -370,20 +597,143 @@
         if (vo.type === "add" || vo.type === "fix") contract.totalValue += vo.amount;
         if (vo.type === "reduce") contract.totalValue = Math.max(0, contract.totalValue - vo.amount);
       }
+      syncAutoTransactionsLocal(data);
       return { variation: vo, contract: contract };
     }
 
     if (action === "updateSitePhase") {
-      const site = data.sites.find(function (s) { return s.id === payload.siteId; });
+      const site = siteById(data, payload.siteId);
       if (!site) throw new Error("ไม่พบไซต์");
+      normalizeSite(site);
       const phase = (site.phases || []).find(function (p) { return p.name === payload.phaseName; });
       if (phase) phase.progress = Math.max(0, Math.min(100, Number(payload.progress) || 0));
-      if (site.phases && site.phases.length) {
-        site.progress = Math.round(
-          site.phases.reduce(function (s, p) { return s + (Number(p.progress) || 0); }, 0) / site.phases.length
-        );
-      }
+      recalcSiteProgress(site);
       return { site: site };
+    }
+
+    if (action === "updateSitePhases" || action === "saveSite") {
+      const site = siteById(data, payload.siteId || payload.id);
+      if (!site) throw new Error("ไม่พบไซต์");
+      if (payload.phases) site.phases = payload.phases;
+      if (payload.name) site.name = payload.name;
+      normalizeSite(site);
+      recalcSiteProgress(site);
+      return { site: site };
+    }
+
+    if (action === "addSitePhase") {
+      const site = siteById(data, payload.siteId);
+      if (!site) throw new Error("ไม่พบไซต์");
+      normalizeSite(site);
+      const name = String(payload.name || "").trim();
+      if (!name) throw new Error("กรุณาใส่ชื่อเฟสงาน");
+      if ((site.phases || []).some(function (p) { return p.name === name; })) throw new Error("มีเฟสงานนี้อยู่แล้ว");
+      site.phases.push({ name: name, progress: Number(payload.progress) || 0, custom: true });
+      recalcSiteProgress(site);
+      return { site: site, phase: name };
+    }
+
+    if (action === "deleteSitePhase") {
+      const site = siteById(data, payload.siteId);
+      if (!site) throw new Error("ไม่พบไซต์");
+      normalizeSite(site);
+      const name = String(payload.phaseName || payload.name || "").trim();
+      const phase = (site.phases || []).find(function (p) { return p.name === name; });
+      if (!phase) throw new Error("ไม่พบเฟสงาน");
+      if (!phase.custom && DEFAULT_PHASES.indexOf(phase.name) >= 0) throw new Error("ลบเฟสงานเริ่มต้นไม่ได้");
+      site.phases = site.phases.filter(function (p) { return p.name !== name; });
+      recalcSiteProgress(site);
+      return { site: site };
+    }
+
+    if (action === "saveTransaction") {
+      const row = {
+        id: payload.id || uid("TX"),
+        date: payload.date || todayIso(),
+        siteId: payload.siteId || "",
+        type: payload.type || "expense",
+        category: payload.category || "",
+        title: payload.title || "",
+        counterparty: payload.counterparty || "",
+        accountId: payload.accountId || "ACC-01",
+        amount: Number(payload.amount) || 0,
+        status: payload.status || "settled",
+        source: "manual",
+        refType: "",
+        refId: "",
+        slipUrl: payload.slipPhoto || payload.slipUrl || "",
+        slipId: "",
+        note: payload.note || "",
+        createdAt: now,
+        updatedAt: now
+      };
+      if (!row.title) throw new Error("กรุณาใส่ชื่อรายการ");
+      if (!(row.amount > 0)) throw new Error("กรุณาใส่จำนวนเงิน");
+      data.transactions.unshift(row);
+      return { transaction: row };
+    }
+
+    if (action === "updateTransactionStatus") {
+      const tx = data.transactions.find(function (t) { return t.id === payload.id; });
+      if (!tx) throw new Error("ไม่พบรายการ");
+      tx.status = payload.status || "settled";
+      tx.updatedAt = now;
+      return { transaction: tx };
+    }
+
+    if (action === "deleteTransaction") {
+      const tx = data.transactions.find(function (t) { return t.id === payload.id; });
+      if (!tx) throw new Error("ไม่พบรายการ");
+      if (tx.source && tx.source !== "manual") throw new Error("ลบได้เฉพาะรายการที่บันทึกเอง");
+      data.transactions = data.transactions.filter(function (t) { return t.id !== payload.id; });
+      return { id: payload.id };
+    }
+
+    if (action === "saveCategory") {
+      const name = String(payload.name || "").trim();
+      if (!name) throw new Error("กรุณาใส่ชื่อหมวดหมู่");
+      const type = payload.type === "income" ? "income" : "expense";
+      if (data.categories.some(function (c) { return c.name === name && c.type === type; })) {
+        throw new Error("มีหมวดหมู่นี้อยู่แล้ว");
+      }
+      const cat = {
+        id: uid("CAT"),
+        name: name,
+        type: type,
+        isSystem: false,
+        active: true,
+        sortOrder: data.categories.filter(function (c) { return c.type === type; }).length + 1,
+        createdAt: now
+      };
+      data.categories.push(cat);
+      return { category: cat };
+    }
+
+    if (action === "toggleCategoryActive") {
+      const cat = data.categories.find(function (c) { return c.id === payload.id; });
+      if (!cat) throw new Error("ไม่พบหมวดหมู่");
+      if (cat.isSystem) throw new Error("หมวดหมู่อัตโนมัติถูกล็อกไว้");
+      cat.active = payload.active != null ? Boolean(payload.active) : !cat.active;
+      return { category: cat };
+    }
+
+    if (action === "saveAccount") {
+      const acc = {
+        id: payload.id || uid("ACC"),
+        name: payload.name || "",
+        type: payload.type || "bank",
+        openingBalance: Number(payload.openingBalance) || 0,
+        active: payload.active !== false,
+        createdAt: now
+      };
+      const existing = data.accounts.find(function (a) { return a.id === acc.id; });
+      if (existing) Object.assign(existing, acc);
+      else data.accounts.push(acc);
+      return { account: existing || acc };
+    }
+
+    if (action === "syncAutoTransactions") {
+      return syncAutoTransactionsLocal(data);
     }
 
     throw new Error("ไม่รู้จักคำสั่ง " + action);
@@ -419,10 +769,29 @@
     return json;
   }
 
+  function normalizeLive(data) {
+    data = data || {};
+    data.transactions = data.transactions || [];
+    data.categories = data.categories || [];
+    data.accounts = data.accounts || [];
+    data.sites = (data.sites || []).map(normalizeSite);
+    data.workers = data.workers || [];
+    data.teams = data.teams || [];
+    data.attendance = data.attendance || [];
+    data.contracts = data.contracts || [];
+    data.milestones = data.milestones || [];
+    data.variations = data.variations || [];
+    data.progressLogs = data.progressLogs || [];
+    data.advances = data.advances || [];
+    data.teamLogs = data.teamLogs || [];
+    data.confirmations = data.confirmations || {};
+    return data;
+  }
+
   async function loadAll() {
     if (!isLive()) return loadDemo();
     const json = await gasRequest("getAllData", {});
-    return json.data;
+    return normalizeLive(json.data);
   }
 
   async function mutate(action, payload) {
@@ -431,10 +800,10 @@
       const result = applyLocal(data, action, payload);
       const ok = saveDemo(data);
       if (!ok) throw new Error("บันทึกในเครื่องไม่สำเร็จ พื้นที่จัดเก็บเต็ม ลองลดจำนวนรูป");
-      return { ok: true, data: data, result: result };
+      return { ok: true, data: ensureShape(data), result: result };
     }
     const json = await gasRequest(action, payload);
-    const fresh = json.data || (await loadAll());
+    const fresh = normalizeLive(json.data || (await loadAll()));
     return { ok: true, data: fresh, result: json.result || json };
   }
 
@@ -450,6 +819,7 @@
     loadDemo: loadDemo,
     resetDemo: resetDemo,
     wageOf: wageOf,
-    todayIso: todayIso
+    todayIso: todayIso,
+    defaultPhases: defaultPhases
   };
 })(window);

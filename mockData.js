@@ -482,8 +482,10 @@
       }
     ];
 
+    const finance = createFinanceSeed_(today, yesterday, sites, teams, workers, attendance, advances, milestones, variations, contracts);
+
     return {
-      version: 1,
+      version: 2,
       sites: sites,
       teams: teams,
       workers: workers,
@@ -495,9 +497,171 @@
       advances: advances,
       confirmations: confirmations,
       teamLogs: teamLogs,
+      transactions: finance.transactions,
+      categories: finance.categories,
+      accounts: finance.accounts,
       nextWorkerSeq: seq,
       seededAt: new Date().toISOString()
     };
+  }
+
+  function defaultCategories() {
+    const now = new Date().toISOString();
+    const rows = [
+      ["CAT-IN-01", "รับเงินงวดงาน", "income", true, 1],
+      ["CAT-IN-02", "เงินมัดจำโครงการ", "income", false, 2],
+      ["CAT-IN-03", "งานเพิ่ม (VO)", "income", true, 3],
+      ["CAT-IN-04", "รับคืนเงินเบิก", "income", false, 4],
+      ["CAT-IN-05", "รายรับอื่น", "income", false, 5],
+      ["CAT-EX-01", "วัสดุก่อสร้าง", "expense", false, 1],
+      ["CAT-EX-02", "ค่าแรงรายวัน / OT", "expense", true, 2],
+      ["CAT-EX-03", "เงินเบิกรายคน", "expense", true, 3],
+      ["CAT-EX-04", "จ่ายงวดทีมเหมา", "expense", true, 4],
+      ["CAT-EX-05", "ค่าเครื่องจักร / ขนส่ง", "expense", false, 5],
+      ["CAT-EX-06", "ค่าดำเนินการหน้างาน", "expense", false, 6],
+      ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, 7]
+    ];
+    return rows.map(function (r) {
+      return { id: r[0], name: r[1], type: r[2], isSystem: r[3], active: true, sortOrder: r[4], createdAt: now };
+    });
+  }
+
+  function defaultAccounts() {
+    const now = new Date().toISOString();
+    return [
+      { id: "ACC-01", name: "โอนบัญชีบริษัท", type: "bank", openingBalance: 850000, active: true, createdAt: now },
+      { id: "ACC-02", name: "เงินสดย่อยหน้างาน", type: "cash", openingBalance: 45000, active: true, createdAt: now },
+      { id: "ACC-03", name: "พร้อมเพย์", type: "promptpay", openingBalance: 28000, active: true, createdAt: now },
+      { id: "ACC-04", name: "เช็คธนาคาร", type: "cheque", openingBalance: 0, active: true, createdAt: now }
+    ];
+  }
+
+  function createFinanceSeed_(today, yesterday, sites, teams, workers, attendance, advances, milestones, variations, contracts) {
+    const categories = defaultCategories();
+    const accounts = defaultAccounts();
+    const transactions = [];
+    const now = new Date().toISOString();
+
+    function pushTx(row) {
+      transactions.push(Object.assign({
+        counterparty: "",
+        accountId: "ACC-01",
+        slipUrl: "",
+        slipId: "",
+        note: "",
+        source: "manual",
+        refType: "",
+        refId: "",
+        createdAt: now,
+        updatedAt: now
+      }, row));
+    }
+
+    pushTx({ id: "TX-1001", date: addDays(today, -18), siteId: "S-05", type: "income", category: "รับเงินงวดงาน", title: "รับเงินงวด 1 งานเหมาโครงสร้าง", counterparty: "เจ้าของโครงการ ลาดพร้าว", accountId: "ACC-01", amount: 555000, status: "settled" });
+    pushTx({ id: "TX-1002", date: addDays(today, -12), siteId: "S-01", type: "income", category: "เงินมัดจำโครงการ", title: "รับมัดจำงวดเริ่มงานบ้านบางนา", counterparty: "คุณกิตติ เจ้าของบ้าน", accountId: "ACC-01", amount: 480000, status: "settled" });
+    pushTx({ id: "TX-1003", date: addDays(today, -5), siteId: "S-02", type: "income", category: "รับเงินงวดงาน", title: "รับเงินงวดฉาบและฝ้า งวด 1", counterparty: "นิติบุคคลอาคารลาดพร้าว", accountId: "ACC-01", amount: 126000, status: "settled" });
+    pushTx({ id: "TX-1004", date: addDays(today, -2), siteId: "S-03", type: "income", category: "เงินมัดจำโครงการ", title: "มัดจำงานโกดังโซน B", counterparty: "บจก. สยามคลังสินค้า", accountId: "ACC-04", amount: 300000, status: "pending" });
+    pushTx({ id: "TX-1005", date: yesterday, siteId: "S-01", type: "income", category: "รายรับอื่น", title: "ขายเศษเหล็กหน้างาน", counterparty: "ร้านของเก่าบางนา", accountId: "ACC-02", amount: 8500, status: "settled" });
+    pushTx({ id: "TX-1006", date: today, siteId: "S-02", type: "income", category: "รับคืนเงินเบิก", title: "คนงานคืนเงินเบิกเกิน", counterparty: "นภา ทองดี", accountId: "ACC-03", amount: 400, status: "pending" });
+
+    pushTx({ id: "TX-2001", date: addDays(today, -16), siteId: "S-01", type: "expense", category: "วัสดุก่อสร้าง", title: "ซื้อปูนซีเมนต์และทรายหยาบ", counterparty: "ร้านวัสดุก่อสร้างบางนา", accountId: "ACC-01", amount: 86500, status: "settled", slipUrl: placeholderPhoto("สลิปค่าวัสดุ 86,500", 24) });
+    pushTx({ id: "TX-2002", date: addDays(today, -14), siteId: "S-03", type: "expense", category: "ค่าเครื่องจักร / ขนส่ง", title: "ค่าเช่ารถเครนลงเสาเข็ม", counterparty: "หจก. เครนสมุทรปราการ", accountId: "ACC-01", amount: 42000, status: "settled" });
+    pushTx({ id: "TX-2003", date: addDays(today, -11), siteId: "S-02", type: "expense", category: "วัสดุก่อสร้าง", title: "กระเบื้องและกาวยาแนว ชั้น 2", counterparty: "ไทวัสดุ ลาดพร้าว", accountId: "ACC-01", amount: 53800, status: "settled" });
+    pushTx({ id: "TX-2004", date: addDays(today, -8), siteId: "S-01", type: "expense", category: "ค่าดำเนินการหน้างาน", title: "ค่าน้ำค่าไฟและผ้าใบคลุมงาน", counterparty: "โฟร์แมนสมชาย", accountId: "ACC-02", amount: 7600, status: "settled" });
+    pushTx({ id: "TX-2005", date: addDays(today, -6), siteId: "S-04", type: "expense", category: "ค่าเครื่องจักร / ขนส่ง", title: "ค่าขนอิฐมวลเบาเข้าไซต์", counterparty: "รถบรรทุกพี่ต้น", accountId: "ACC-03", amount: 3500, status: "settled" });
+    pushTx({ id: "TX-2006", date: addDays(today, -4), siteId: "S-03", type: "expense", category: "วัสดุก่อสร้าง", title: "เหล็กเส้นและลวดผูกเหล็ก โซน B", counterparty: "ร้านเหล็กบางพลี", accountId: "ACC-01", amount: 128000, status: "pending" });
+    pushTx({ id: "TX-2007", date: addDays(today, -3), siteId: "S-05", type: "expense", category: "ค่าใช้จ่ายอื่น", title: "ค่าแบบหล่อและไม้ค้ำยัน", counterparty: "ร้านไม้แบบมีนบุรี", accountId: "ACC-02", amount: 18400, status: "settled" });
+    pushTx({ id: "TX-2008", date: yesterday, siteId: "S-02", type: "expense", category: "ค่าดำเนินการหน้างาน", title: "ค่าอาหารกลางวันทีมฉาบ", counterparty: "ร้านข้าวตามสั่ง", accountId: "ACC-02", amount: 1450, status: "settled" });
+    pushTx({ id: "TX-2009", date: today, siteId: "S-01", type: "expense", category: "วัสดุก่อสร้าง", title: "สีรองพื้นและอุปกรณ์ทาสี", counterparty: "ร้านสีบางนา", accountId: "ACC-03", amount: 9200, status: "pending" });
+
+    const wageMap = {};
+    attendance.forEach(function (a) {
+      const key = a.date + ":" + a.teamId;
+      wageMap[key] = (wageMap[key] || 0) + (Number(a.wage) || 0);
+    });
+    Object.keys(wageMap).forEach(function (key, idx) {
+      const amount = wageMap[key];
+      if (!amount) return;
+      const parts = key.split(":");
+      const team = teams.find(function (t) { return t.id === parts[1]; });
+      pushTx({
+        id: "TX-W-" + idx,
+        date: parts[0],
+        siteId: team ? team.siteId : "",
+        type: "expense",
+        category: "ค่าแรงรายวัน / OT",
+        title: "ค่าแรงทีม " + (team ? team.name : parts[1]) + " วันที่ " + parts[0],
+        amount: amount,
+        status: "settled",
+        source: "auto_wage",
+        refType: "wage",
+        refId: key,
+        accountId: "ACC-02"
+      });
+    });
+
+    advances.forEach(function (adv) {
+      if (adv.status === "rejected") return;
+      const worker = workers.find(function (w) { return w.id === adv.workerId; });
+      const team = worker ? teams.find(function (t) { return t.id === worker.teamId; }) : null;
+      const settled = adv.status === "approved" || adv.status === "deducted";
+      pushTx({
+        id: "TX-" + adv.id,
+        date: String(adv.createdAt).slice(0, 10),
+        siteId: team ? team.siteId : "",
+        type: "expense",
+        category: "เงินเบิกรายคน",
+        title: "เบิกเงิน " + (worker ? worker.name : adv.workerId),
+        counterparty: worker ? worker.name : "",
+        amount: Number(adv.amount) || 0,
+        status: settled ? "settled" : "pending",
+        source: "auto_advance",
+        refType: "advance",
+        refId: adv.id,
+        accountId: "ACC-03",
+        slipUrl: adv.slipPhoto || ""
+      });
+    });
+
+    milestones.forEach(function (ms) {
+      if (ms.status !== "paid") return;
+      const contract = contracts.find(function (c) { return c.id === ms.contractId; });
+      pushTx({
+        id: "TX-" + ms.id,
+        date: ms.paidAt || today,
+        siteId: contract ? contract.siteId : "",
+        type: "expense",
+        category: "จ่ายงวดทีมเหมา",
+        title: "จ่าย" + ms.name + (contract ? " · " + contract.title : ""),
+        amount: Number(ms.amount) || 0,
+        status: "settled",
+        source: "auto_milestone",
+        refType: "milestone",
+        refId: ms.id,
+        accountId: "ACC-01"
+      });
+    });
+
+    variations.forEach(function (vo) {
+      const contract = contracts.find(function (c) { return c.id === vo.contractId; });
+      const isReduce = vo.type === "reduce";
+      pushTx({
+        id: "TX-" + vo.id,
+        date: vo.date,
+        siteId: contract ? contract.siteId : "",
+        type: isReduce ? "expense" : "income",
+        category: isReduce ? "ค่าใช้จ่ายอื่น" : "งานเพิ่ม (VO)",
+        title: (isReduce ? "งานลด · " : "งานเพิ่ม · ") + vo.title,
+        amount: Number(vo.amount) || 0,
+        status: "pending",
+        source: "auto_variation",
+        refType: "variation",
+        refId: vo.id,
+        note: vo.note || ""
+      });
+    });
+
+    return { transactions: transactions, categories: categories, accounts: accounts };
   }
 
   global.MockData = {
@@ -505,6 +669,8 @@
     isoDate: isoDate,
     addDays: addDays,
     wageOf: wageOf,
-    placeholderPhoto: placeholderPhoto
+    placeholderPhoto: placeholderPhoto,
+    defaultCategories: defaultCategories,
+    defaultAccounts: defaultAccounts
   };
 })(window);
