@@ -6,6 +6,7 @@
   const NAV = [
     { id: "overview", label: "ภาพรวม", sub: "สรุปกำลังคน ค่าแรง และงานที่รออนุมัติ", icon: "home" },
     { id: "attendance", label: "เช็กชื่อประจำวัน", sub: "ติ๊กมา ครึ่งวัน ขาด และ OT ได้ในคลิกเดียว", icon: "check" },
+    { id: "plans", label: "แผนงานรายวัน", sub: "วางแผนทีม ติดตามสถานะ และเทียบคนมาจริงกับแผน", icon: "plan" },
     { id: "construction", label: "งานก่อสร้าง", sub: "ความคืบหน้ารายเฟส งบค่าแรง และรูปหน้างาน", icon: "build" },
     { id: "contracts", label: "งานเหมา", sub: "ทะเบียนสัญญา งวดงาน ประกันผลงาน และ VO", icon: "file" },
     { id: "advances", label: "งานเบิกรายคน", sub: "เบิกเงินรายคน ตรวจวงเงิน และคิวอนุมัติ", icon: "cash" },
@@ -16,6 +17,7 @@
   const ICONS = {
     home: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>',
     check: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11.5 11 14l4.5-5"/><rect x="4" y="4" width="16" height="16" rx="3"/></svg>',
+    plan: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M8 14h3M8 17h8"/></svg>',
     build: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16M6 20V9l6-4 6 4v11M10 20v-5h4v5"/></svg>',
     file: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
     cash: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>',
@@ -65,6 +67,21 @@
     catName: "",
     catType: "expense",
     quickCatName: "",
+    planTab: "today",
+    planDate: "",
+    planDateAll: false,
+    planSite: "",
+    planType: "",
+    planDelayedOnly: false,
+    planWeekSpan: "week",
+    planEditId: "",
+    planFormDate: "",
+    planFormSite: "",
+    planFormTeam: "",
+    planFormPhase: "",
+    planNewPhase: "",
+    planDraft: null,
+    progTeamId: "",
     charts: []
   };
 
@@ -85,6 +102,18 @@
 
   function today() { return API.todayIso(); }
   function yesterday() { return MockData.addDays(today(), -1); }
+  function todayBangkok() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Bangkok",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(new Date());
+    } catch (err) {
+      return today();
+    }
+  }
 
   function toast(message, isErr, persist) {
     const stack = $("toastStack");
@@ -294,7 +323,7 @@
     }).join("");
     $("sideNav").innerHTML = html;
     $("bottomNav").innerHTML = NAV.map(function (item) {
-      const short = { overview: "ภาพรวม", attendance: "เช็กชื่อ", construction: "ก่อสร้าง", contracts: "งานเหมา", advances: "เบิกเงิน", finance: "การเงิน", setup: "จัดการ" }[item.id];
+      const short = { overview: "ภาพรวม", attendance: "เช็กชื่อ", plans: "แผนงาน", construction: "ก่อสร้าง", contracts: "งานเหมา", advances: "เบิกเงิน", finance: "การเงิน", setup: "จัดการ" }[item.id];
       return '<button type="button" data-view="' + item.id + '" class="' + (state.view === item.id ? "active" : "") + '">' +
         ICONS[item.icon] + "<span>" + short + "</span></button>";
     }).join("");
@@ -565,7 +594,7 @@
         "<tr><td>กำหนดส่งมอบ</td><td>" + esc(site.dueDate || "-") + "</td></tr>" +
         "</tbody></table></div></article></section>" +
       '<section class="card"><div class="card-head"><h2>อัปเดตความคืบหน้ารายทีม</h2></div><div class="form-grid">' +
-        '<div class="field"><label>ทีม</label><select id="progTeam">' + teams.map(function (t) { return '<option value="' + t.id + '">' + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
+        '<div class="field"><label>ทีม</label><select id="progTeam">' + teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.progTeamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
         '<div class="field"><label>เฟสงาน</label><select id="progPhase">' + phases.map(function (p) { return '<option value="' + esc(p.name) + '" data-progress="' + p.progress + '"' + (p.name === state.progPhaseName ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select>" +
           phaseAddHtml(site.id).replace('id="newPhaseName"', 'id="newPhaseNameInline"').replace('id="addPhaseBtn"', 'id="addPhaseBtnInline"') +
         "</div>" +
@@ -1080,6 +1109,558 @@
     );
   }
 
+  const PLAN_STATUSES = [
+    ["planned", "รอเริ่มงาน"],
+    ["doing", "กำลังทำ"],
+    ["done", "เสร็จตามแผน"],
+    ["delayed", "ติดปัญหา / เลื่อน"]
+  ];
+
+  function planStatusLabel(status) {
+    const found = PLAN_STATUSES.find(function (row) { return row[0] === status; });
+    return found ? found[1] : status;
+  }
+
+  function selectedPlanDate() {
+    return state.planDate || todayBangkok();
+  }
+
+  function plansOfDate(date) {
+    return (state.data.dailyPlans || []).filter(function (p) { return !date || p.date === date; });
+  }
+
+  function filteredPlans() {
+    return (state.data.dailyPlans || []).filter(function (p) {
+      if (!state.planDateAll && p.date !== selectedPlanDate()) return false;
+      if (state.planSite && p.siteId !== state.planSite) return false;
+      const team = teamById(p.teamId);
+      if (state.planType && (!team || team.workType !== state.planType)) return false;
+      if (state.planDelayedOnly && p.status !== "delayed") return false;
+      return true;
+    }).sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      return String(a.shift || "").localeCompare(String(b.shift || ""));
+    });
+  }
+
+  function actualWorkersOn(date, teamId) {
+    return (state.data.attendance || []).filter(function (a) {
+      return a.date === date && a.teamId === teamId && a.status !== "absent";
+    }).length;
+  }
+
+  function hasAttendanceOn(date) {
+    return (state.data.attendance || []).some(function (a) { return a.date === date; });
+  }
+
+  function weekdayLabel(iso) {
+    const names = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
+    const d = new Date(iso + "T12:00:00");
+    return names[d.getDay()] + " " + iso.slice(8, 10);
+  }
+
+  function planWeekDates() {
+    const anchor = selectedPlanDate();
+    if (state.planWeekSpan === "around") {
+      return [-2, -1, 0, 1, 2].map(function (n) { return MockData.addDays(anchor, n); });
+    }
+    const d = new Date(anchor + "T12:00:00");
+    const day = d.getDay();
+    const mondayOffset = day === 0 ? -6 : 1 - day;
+    const start = MockData.addDays(anchor, mondayOffset);
+    return [0, 1, 2, 3, 4, 5, 6].map(function (n) { return MockData.addDays(start, n); });
+  }
+
+  function emptyPlanDraft() {
+    const siteId = state.planFormSite || (state.data.sites[0] && state.data.sites[0].id) || "";
+    const teams = state.data.teams.filter(function (t) { return !siteId || t.siteId === siteId; });
+    const teamId = state.planFormTeam || (teams[0] && teams[0].id) || "";
+    const site = siteById(siteId);
+    const phases = sitePhases(site);
+    return {
+      id: "",
+      date: state.planFormDate || selectedPlanDate(),
+      siteId: siteId,
+      teamId: teamId,
+      phase: state.planFormPhase || (phases[0] ? phases[0].name : ""),
+      shift: "08:00–17:00",
+      taskTitle: "",
+      targetNote: "",
+      plannedWorkers: 1,
+      materials: "",
+      status: "planned",
+      blockerNote: ""
+    };
+  }
+
+  function currentPlanDraft() {
+    if (state.planDraft) return state.planDraft;
+    if (state.planEditId) {
+      const found = (state.data.dailyPlans || []).find(function (p) { return p.id === state.planEditId; });
+      if (found) return Object.assign({}, found);
+    }
+    return emptyPlanDraft();
+  }
+
+  function plansToolbar() {
+    return '<section class="card"><div class="subtabs">' +
+      [["today", "ตารางวันนี้"], ["week", "ภาพรวมสัปดาห์"], ["form", "+ วางแผนงาน"]].map(function (t) {
+        return '<button class="btn sm' + (state.planTab === t[0] ? " on" : "") + '" data-plan-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
+      }).join("") +
+      (state.planTab === "today" ? '<button class="btn sm amber" id="copyPrevPlans" type="button">คัดลอกแผนจากวันก่อน</button>' : "") +
+      "</div></section>";
+  }
+
+  function plansTodayHtml() {
+    const rows = filteredPlans();
+    const date = selectedPlanDate();
+    const done = rows.filter(function (p) { return p.status === "done"; }).length;
+    const delayed = rows.filter(function (p) { return p.status === "delayed"; }).length;
+    const plannedWorkers = rows.reduce(function (s, p) { return s + (Number(p.plannedWorkers) || 0); }, 0);
+    const uniqueTeams = {};
+    rows.forEach(function (p) { uniqueTeams[p.date + "|" + p.teamId] = p; });
+    let actual = 0;
+    let missingAtt = false;
+    Object.keys(uniqueTeams).forEach(function (key) {
+      const plan = uniqueTeams[key];
+      if (!hasAttendanceOn(plan.date)) missingAtt = true;
+      else actual += actualWorkersOn(plan.date, plan.teamId);
+    });
+    const attHint = missingAtt
+      ? (state.planDateAll ? "บางวันยังไม่มีข้อมูลเช็กชื่อ" : "ยังไม่มีข้อมูลเช็กชื่อของวันนี้")
+      : ("ส่วนต่าง " + (actual - plannedWorkers) + " คน");
+    const donePct = rows.length ? Math.round((done / rows.length) * 100) : 0;
+
+    const tableRows = rows.map(function (p) {
+      const site = siteById(p.siteId);
+      const team = teamById(p.teamId);
+      const actualCount = hasAttendanceOn(p.date) ? actualWorkersOn(p.date, p.teamId) : null;
+      const people = (actualCount == null ? "—" : actualCount) + " / " + (p.plannedWorkers || 0);
+      const gap = actualCount != null && actualCount < (Number(p.plannedWorkers) || 0);
+      return "<tr data-plan-row='" + esc(p.id) + "'>" +
+        "<td>" + esc(p.shift || "08:00–17:00") + (state.planDateAll ? "<div class='note'>" + esc(p.date) + "</div>" : "") + "</td>" +
+        "<td>" + esc(site ? site.name : p.siteId) + "</td>" +
+        "<td>" + esc(team ? team.name : p.teamId) + "<div class='note'>" + esc(team ? team.foreman : "") + "</div></td>" +
+        "<td>" + esc(workTypeLabel(team ? team.workType : "")) + "</td>" +
+        "<td>" + esc(p.phase || "—") + "</td>" +
+        "<td><strong>" + esc(p.taskTitle) + "</strong>" +
+          (p.targetNote ? "<div class='note'>" + esc(p.targetNote) + "</div>" : "") +
+          (p.status === "delayed" && p.blockerNote ? "<div class='note plan-blocker'>" + esc(p.blockerNote) + "</div>" : "") +
+        "</td>" +
+        "<td class='num" + (gap ? " over" : "") + "'>" + people + "</td>" +
+        "<td>" + esc(p.materials || "—") + "</td>" +
+        "<td><span class='status plan-" + esc(p.status) + "'>" + esc(planStatusLabel(p.status)) + "</span></td>" +
+        "<td><div class='plan-actions'>" +
+          "<select class='control' data-plan-status='" + esc(p.id) + "'>" +
+            PLAN_STATUSES.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === p.status ? " selected" : "") + ">" + s[1] + "</option>"; }).join("") +
+          "</select>" +
+          (p.status === "delayed" ? "<input class='control plan-blocker-input' data-plan-blocker='" + esc(p.id) + "' value='" + esc(p.blockerNote || "") + "' placeholder='หมายเหตุติดปัญหา'>" : "") +
+          '<button class="btn sm" data-plan-progress="' + esc(p.id) + '" type="button">บันทึกความคืบหน้า</button>' +
+          '<button class="btn sm" data-plan-edit="' + esc(p.id) + '" type="button">แก้ไข</button>' +
+          '<button class="btn sm rose" data-plan-del="' + esc(p.id) + '" type="button">ลบ</button>' +
+        "</div></td></tr>";
+    }).join("");
+
+    return (
+      '<section class="card"><div class="plan-filters">' +
+        '<button class="btn sm" id="planPrevDay" type="button">วันก่อน</button>' +
+        '<input class="control" id="planDate" type="date" value="' + esc(date) + '"' + (state.planDateAll ? " disabled" : "") + ">" +
+        '<button class="btn sm" id="planNextDay" type="button">วันถัดไป</button>' +
+        '<button class="btn sm' + (state.planDateAll ? " on" : "") + '" id="planAllDates" type="button">ทุกวัน</button>' +
+        '<select class="control" id="planSite"><option value="">ไซต์งานทั้งหมด</option>' +
+          state.data.sites.map(function (s) { return '<option value="' + s.id + '"' + (s.id === state.planSite ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") +
+        "</select>" +
+        '<select class="control" id="planType"><option value="">ทุกประเภท</option>' +
+          '<option value="construction"' + (state.planType === "construction" ? " selected" : "") + ">ก่อสร้าง</option>" +
+          '<option value="daily"' + (state.planType === "daily" ? " selected" : "") + ">รายวัน</option>" +
+          '<option value="contract"' + (state.planType === "contract" ? " selected" : "") + ">เหมา</option>" +
+        "</select>" +
+        '<label class="toggle"><input id="planDelayedOnly" type="checkbox"' + (state.planDelayedOnly ? " checked" : "") + "> เฉพาะติดปัญหา / เลื่อน</label>" +
+      "</div></section>" +
+      '<section class="grid kpi-grid">' +
+        kpiCard("รายการแผนงาน", String(rows.length), "เสร็จแล้ว " + done + " รายการ", "navy", "☰") +
+        kpiCard("คนมาจริง / คนตามแผน", (missingAtt && !state.planDateAll ? "—" : actual) + " / " + plannedWorkers, attHint, missingAtt ? "amber" : "emerald", "คน") +
+        kpiCard("ปิดงานเรียบร้อย", done + " · " + donePct + "%", "จากแผนที่แสดงอยู่", "emerald", "✓") +
+        kpiCard("ติดปัญหา / เลื่อน", String(delayed), delayed ? "ต้องตามงานที่เลื่อน" : "ยังไม่มีรายการติดปัญหา", delayed ? "rose" : "navy", "!") +
+      "</section>" +
+      '<section class="card"><div class="card-head"><h2>ตารางแผนงาน' + (state.planDateAll ? "ทุกวัน" : "วันที่ " + date) + '</h2><span class="note num">' + rows.length + " รายการ</span></div>" +
+        '<div class="table-wrap"><table class="compact plan-table"><thead><tr><th>เวลา/กะ</th><th>ไซต์งาน</th><th>ทีม/โฟร์แมน</th><th>ประเภท</th><th>เฟสงาน</th><th>เป้าหมายวันนี้</th><th>คน (จริง/แผน)</th><th>วัสดุ/เครื่องจักร</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>' +
+          (tableRows || '<tr><td colspan="10" class="empty">ยังไม่มีแผนงานตามตัวกรองนี้ กด + วางแผนงาน เพื่อเพิ่มรายการ</td></tr>') +
+        "</tbody></table></div></section>" +
+      '<section class="card"><div class="card-head"><h2>ภาระงานตามไซต์</h2><span class="note">คนตามแผน และคนมาจริงของวันที่เลือก</span></div><div class="chart-box"><canvas id="planSiteBars"></canvas></div></section>'
+    );
+  }
+
+  function plansWeekHtml() {
+    const dates = planWeekDates();
+    const teams = state.data.teams;
+    const head = dates.map(function (d) {
+      return "<th class='" + (d === selectedPlanDate() ? "plan-day-on" : "") + "'>" + esc(weekdayLabel(d)) + "</th>";
+    }).join("");
+    const body = teams.map(function (team) {
+      const cells = dates.map(function (d) {
+        const items = (state.data.dailyPlans || []).filter(function (p) { return p.teamId === team.id && p.date === d; });
+        if (!items.length) {
+          return '<td><button class="plan-cell empty-cell" data-plan-cell-add="' + esc(team.id) + '" data-plan-cell-date="' + d + '" type="button">—</button></td>';
+        }
+        const planned = items.reduce(function (s, p) { return s + (Number(p.plannedWorkers) || 0); }, 0);
+        const marks = items.map(function (p) {
+          if (p.status === "done") return "✓";
+          if (p.status === "delayed") return "!";
+          return "·";
+        }).join("");
+        const phase = items[0].phase || items[0].taskTitle;
+        return '<td><button class="plan-cell" data-plan-cell-date="' + d + '" data-plan-cell-team="' + esc(team.id) + '" type="button">' +
+          "<b>" + marks + "</b><span>" + esc(phase) + "</span><small class='num'>" + planned + " คน</small></button></td>";
+      }).join("");
+      return "<tr><th>" + esc(team.name) + "<div class='note'>" + esc(team.foreman || "") + "</div></th>" + cells + "</tr>";
+    }).join("");
+
+    return (
+      '<section class="card"><div class="plan-filters">' +
+        '<button class="btn sm" id="planPrevWeek" type="button">ช่วงก่อน</button>' +
+        '<input class="control" id="planDate" type="date" value="' + esc(selectedPlanDate()) + '">' +
+        '<button class="btn sm" id="planNextWeek" type="button">ช่วงถัดไป</button>' +
+        '<button class="btn sm' + (state.planWeekSpan === "week" ? " on" : "") + '" data-plan-span="week" type="button">ทั้งสัปดาห์</button>' +
+        '<button class="btn sm' + (state.planWeekSpan === "around" ? " on" : "") + '" data-plan-span="around" type="button">5 วันรอบวันที่เลือก</button>' +
+      "</div>" +
+      '<p class="note" style="margin:10px 0 0">กดช่องที่มีแผนเพื่อเปิดตารางวันนั้น หรือกดช่องว่างเพื่อวางแผนให้ทีมในวันนั้น · ✓ เสร็จตามแผน · ! ติดปัญหา / เลื่อน</p>' +
+      '<div class="table-wrap" style="margin-top:12px"><table class="compact plan-matrix"><thead><tr><th>ทีม / โฟร์แมน</th>' + head + "</tr></thead><tbody>" +
+        (body || '<tr><td class="empty">ยังไม่มีทีม</td></tr>') +
+      "</tbody></table></div></section>"
+    );
+  }
+
+  function plansFormHtml() {
+    const draft = currentPlanDraft();
+    const site = siteById(draft.siteId) || state.data.sites[0];
+    const teams = state.data.teams.filter(function (t) { return !draft.siteId || t.siteId === draft.siteId; });
+    const team = teamById(draft.teamId) || teams[0];
+    const phases = sitePhases(site);
+    const editing = Boolean(draft.id);
+    return (
+      '<section class="card"><div class="card-head"><h2>' + (editing ? "แก้ไขแผนงาน" : "วางแผนงานทีม") + '</h2><span class="note">ออกแบบให้กรอกได้เร็วในระดับทีม</span></div>' +
+        '<div class="form-grid">' +
+          '<div class="field"><label>วันที่</label><input id="planFormDate" type="date" value="' + esc(draft.date || selectedPlanDate()) + '"></div>' +
+          '<div class="field"><label>ไซต์งาน</label><select id="planFormSite">' +
+            state.data.sites.map(function (s) { return '<option value="' + s.id + '"' + (s.id === draft.siteId ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") +
+          "</select></div>" +
+          '<div class="field"><label>ทีม</label><select id="planFormTeam">' +
+            teams.map(function (t) { return '<option value="' + t.id + '"' + (team && t.id === team.id ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") +
+          "</select></div>" +
+          '<div class="field"><label>ประเภทงาน</label><input id="planFormType" value="' + esc(workTypeLabel(team ? team.workType : "")) + '" disabled></div>' +
+          '<div class="field span-2"><label>เฟสงาน</label><select id="planFormPhase"><option value="">ไม่ระบุเฟส</option>' +
+            phases.map(function (p) { return '<option value="' + esc(p.name) + '"' + (p.name === draft.phase ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") +
+          "</select>" +
+            '<div class="phase-add"><input id="planNewPhase" placeholder="เช่น งานกำแพงกันดิน" value="' + esc(state.planNewPhase) + '">' +
+            '<button class="btn sm amber" id="planAddPhase" type="button">เพิ่มเฟส</button></div></div>' +
+          '<div class="field"><label>กะ / เวลา</label><input id="planFormShift" value="' + esc(draft.shift || "08:00–17:00") + '"></div>' +
+          '<div class="field"><label>จำนวนคนตามแผน</label><input id="planFormWorkers" type="number" min="1" value="' + (draft.plannedWorkers || 1) + '"></div>' +
+          '<div class="field span-2"><label>งานที่จะทำวันนี้ *</label><input id="planFormTitle" value="' + esc(draft.taskTitle || "") + '" placeholder="เช่น ติดตั้งเชิงชายฝั่งทิศใต้"></div>' +
+          '<div class="field span-2"><label>เป้าหมายให้เสร็จ</label><input id="planFormTarget" value="' + esc(draft.targetNote || "") + '" placeholder="เช่น ปิดแนวเชิงชายให้ครบ"></div>' +
+          '<div class="field span-2"><label>วัสดุ / เครื่องจักรที่ต้องเตรียม</label><input id="planFormMaterials" value="' + esc(draft.materials || "") + '" placeholder="เช่น ไม้เชิงชาย สกรู บันได"></div>' +
+          (editing || draft.status === "delayed" ? '<div class="field span-2"><label>หมายเหตุติดปัญหา / เลื่อน</label><input id="planFormBlocker" value="' + esc(draft.blockerNote || "") + '" placeholder="ใส่ได้เมื่อมีปัญหาหรือเลื่อนงาน"></div>' : "") +
+        "</div>" +
+        '<div class="actions" style="margin-top:12px">' +
+          '<button class="btn primary" id="saveDailyPlan" type="button">' + (editing ? "บันทึกการแก้ไข" : "บันทึกแผนงาน") + "</button>" +
+          (editing ? '<button class="btn" id="cancelPlanEdit" type="button">ยกเลิกการแก้ไข</button>' : "") +
+        "</div></section>"
+    );
+  }
+
+  function plansHtml() {
+    if (!state.planDate) state.planDate = todayBangkok();
+    let body = plansTodayHtml();
+    if (state.planTab === "week") body = plansWeekHtml();
+    if (state.planTab === "form") body = plansFormHtml();
+    return plansToolbar() + body;
+  }
+
+  function drawPlanCharts() {
+    if (!window.Chart || state.planTab !== "today") return;
+    const canvas = $("planSiteBars");
+    if (!canvas) return;
+    const rows = filteredPlans();
+    const bySite = {};
+    rows.forEach(function (p) {
+      bySite[p.siteId] = bySite[p.siteId] || { planned: 0, actual: 0, count: 0, teams: {} };
+      bySite[p.siteId].planned += Number(p.plannedWorkers) || 0;
+      bySite[p.siteId].count += 1;
+      bySite[p.siteId].teams[p.date + "|" + p.teamId] = p;
+    });
+    Object.keys(bySite).forEach(function (siteId) {
+      Object.keys(bySite[siteId].teams).forEach(function (key) {
+        const plan = bySite[siteId].teams[key];
+        if (hasAttendanceOn(plan.date)) bySite[siteId].actual += actualWorkersOn(plan.date, plan.teamId);
+      });
+    });
+    const labels = state.data.sites.filter(function (s) { return bySite[s.id]; }).map(function (s) { return s.name; });
+    const planned = state.data.sites.filter(function (s) { return bySite[s.id]; }).map(function (s) { return bySite[s.id].planned; });
+    const actual = state.data.sites.filter(function (s) { return bySite[s.id]; }).map(function (s) { return bySite[s.id].actual; });
+    state.charts.push(new Chart(canvas, {
+      type: "bar",
+      data: {
+        labels: labels,
+        datasets: [
+          { label: "คนตามแผน", data: planned, backgroundColor: "#0B2545", borderRadius: 8 },
+          { label: "คนมาจริง", data: actual, backgroundColor: "#0F766E", borderRadius: 8 }
+        ]
+      },
+      options: {
+        indexAxis: "y",
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: "bottom", labels: { font: { family: "IBM Plex Sans Thai" } } },
+          tooltip: {
+            callbacks: {
+              afterBody: function (items) {
+                const site = state.data.sites.find(function (s) { return s.name === items[0].label; });
+                if (!site || !bySite[site.id]) return "";
+                return "แผน " + bySite[site.id].count + " รายการ";
+              }
+            }
+          }
+        }
+      }
+    }));
+  }
+
+  function readPlanForm() {
+    return {
+      id: state.planEditId || "",
+      date: $("planFormDate").value || selectedPlanDate(),
+      siteId: $("planFormSite").value,
+      teamId: $("planFormTeam").value,
+      phase: $("planFormPhase").value,
+      shift: $("planFormShift").value.trim() || "08:00–17:00",
+      taskTitle: $("planFormTitle").value.trim(),
+      targetNote: $("planFormTarget").value.trim(),
+      plannedWorkers: Number($("planFormWorkers").value) || 0,
+      materials: $("planFormMaterials").value.trim(),
+      status: (currentPlanDraft().status || "planned"),
+      blockerNote: $("planFormBlocker") ? $("planFormBlocker").value.trim() : (currentPlanDraft().blockerNote || "")
+    };
+  }
+
+  function jumpToProgress(plan) {
+    const site = siteById(plan.siteId);
+    state.siteId = plan.siteId;
+    state.progPhaseName = plan.phase || "";
+    state.progTeamId = plan.teamId || "";
+    if (site && site.type === "contract") {
+      const contract = (state.data.contracts || []).find(function (c) { return c.siteId === site.id; });
+      state.contractSiteId = site.id;
+      state.contractId = contract ? contract.id : "";
+      state.view = "contracts";
+    } else if (site && site.type === "daily") {
+      state.attendanceTeamId = plan.teamId || state.attendanceTeamId;
+      state.attendanceDate = plan.date || state.attendanceDate;
+      state.view = "attendance";
+    } else {
+      state.view = "construction";
+    }
+    location.hash = state.view;
+    render();
+    const focus = state.view === "construction" ? "saveProgress" : state.view === "contracts" ? "saveContractProgress" : "saveTeamLog";
+    if ($(focus)) $(focus).scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function bindPlans() {
+    $("view").querySelectorAll("[data-plan-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.planTab = btn.getAttribute("data-plan-tab");
+        if (state.planTab !== "form") {
+          state.planEditId = "";
+          state.planDraft = null;
+        } else if (!state.planEditId) {
+          state.planDraft = emptyPlanDraft();
+        }
+        render();
+      });
+    });
+    if ($("planDate")) $("planDate").addEventListener("change", function () {
+      state.planDate = this.value || todayBangkok();
+      state.planDateAll = false;
+      render();
+    });
+    if ($("planPrevDay")) $("planPrevDay").addEventListener("click", function () {
+      state.planDate = MockData.addDays(selectedPlanDate(), -1);
+      state.planDateAll = false;
+      render();
+    });
+    if ($("planNextDay")) $("planNextDay").addEventListener("click", function () {
+      state.planDate = MockData.addDays(selectedPlanDate(), 1);
+      state.planDateAll = false;
+      render();
+    });
+    if ($("planAllDates")) $("planAllDates").addEventListener("click", function () {
+      state.planDateAll = !state.planDateAll;
+      render();
+    });
+    if ($("planSite")) $("planSite").addEventListener("change", function () { state.planSite = this.value; render(); });
+    if ($("planType")) $("planType").addEventListener("change", function () { state.planType = this.value; render(); });
+    if ($("planDelayedOnly")) $("planDelayedOnly").addEventListener("change", function () { state.planDelayedOnly = this.checked; render(); });
+    if ($("copyPrevPlans")) $("copyPrevPlans").addEventListener("click", function () {
+      const targetDate = state.planDateAll ? todayBangkok() : selectedPlanDate();
+      runSave(this, function () {
+        return API.mutate("copyDailyPlans", { targetDate: targetDate });
+      }, "บันทึกสำเร็จ ✓ คัดลอกแผนจากวันก่อน", function (result) {
+        state.data = result.data;
+        state.planDate = targetDate;
+        state.planDateAll = false;
+        const copied = result.result && result.result.copied;
+        render();
+        if (copied === 0) toast("ไม่มีรายการใหม่ให้คัดลอก เพราะมีแผนซ้ำอยู่แล้ว");
+      }).catch(function () {});
+    });
+    $("view").querySelectorAll("[data-plan-status]").forEach(function (sel) {
+      sel.addEventListener("change", function () {
+        const id = sel.getAttribute("data-plan-status");
+        const status = sel.value;
+        let blockerNote;
+        if (status === "delayed") {
+          const current = (state.data.dailyPlans || []).find(function (p) { return p.id === id; });
+          blockerNote = window.prompt("หมายเหตุติดปัญหา / เลื่อน (ไม่บังคับ)", current && current.blockerNote ? current.blockerNote : "") ;
+          if (blockerNote == null) {
+            render();
+            return;
+          }
+        }
+        runSave(null, function () {
+          const payload = { id: id, status: status };
+          if (blockerNote != null) payload.blockerNote = blockerNote;
+          return API.mutate("updateDailyPlanStatus", payload);
+        }, "บันทึกสำเร็จ ✓ อัปเดตสถานะแผนงานแล้ว").catch(function () { render(); });
+      });
+    });
+    $("view").querySelectorAll("[data-plan-blocker]").forEach(function (input) {
+      input.addEventListener("change", function () {
+        const id = input.getAttribute("data-plan-blocker");
+        runSave(null, function () {
+          return API.mutate("updateDailyPlanStatus", { id: id, status: "delayed", blockerNote: input.value.trim() });
+        }, "บันทึกสำเร็จ ✓ บันทึกหมายเหตุติดปัญหาแล้ว").catch(function () {});
+      });
+    });
+    $("view").querySelectorAll("[data-plan-progress]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const plan = (state.data.dailyPlans || []).find(function (p) { return p.id === btn.getAttribute("data-plan-progress"); });
+        if (plan) jumpToProgress(plan);
+      });
+    });
+    $("view").querySelectorAll("[data-plan-edit]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const plan = (state.data.dailyPlans || []).find(function (p) { return p.id === btn.getAttribute("data-plan-edit"); });
+        if (!plan) return;
+        state.planEditId = plan.id;
+        state.planDraft = Object.assign({}, plan);
+        state.planTab = "form";
+        render();
+      });
+    });
+    $("view").querySelectorAll("[data-plan-del]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (!window.confirm("ลบแผนงานนี้หรือไม่")) return;
+        runSave(btn, function () {
+          return API.mutate("deleteDailyPlan", { id: btn.getAttribute("data-plan-del") });
+        }, "บันทึกสำเร็จ ✓ ลบแผนงานแล้ว").catch(function () {});
+      });
+    });
+    if ($("planPrevWeek")) $("planPrevWeek").addEventListener("click", function () {
+      state.planDate = MockData.addDays(selectedPlanDate(), state.planWeekSpan === "around" ? -5 : -7);
+      render();
+    });
+    if ($("planNextWeek")) $("planNextWeek").addEventListener("click", function () {
+      state.planDate = MockData.addDays(selectedPlanDate(), state.planWeekSpan === "around" ? 5 : 7);
+      render();
+    });
+    $("view").querySelectorAll("[data-plan-span]").forEach(function (btn) {
+      btn.addEventListener("click", function () { state.planWeekSpan = btn.getAttribute("data-plan-span"); render(); });
+    });
+    $("view").querySelectorAll("[data-plan-cell-date]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const date = btn.getAttribute("data-plan-cell-date");
+        const addTeam = btn.getAttribute("data-plan-cell-add");
+        state.planDate = date;
+        state.planDateAll = false;
+        if (addTeam) {
+          const team = teamById(addTeam);
+          state.planEditId = "";
+          state.planFormDate = date;
+          state.planFormSite = team ? team.siteId : "";
+          state.planFormTeam = addTeam;
+          state.planDraft = emptyPlanDraft();
+          state.planDraft.date = date;
+          state.planDraft.teamId = addTeam;
+          state.planDraft.siteId = team ? team.siteId : state.planDraft.siteId;
+          state.planTab = "form";
+        } else {
+          state.planTab = "today";
+        }
+        render();
+      });
+    });
+    function syncPlanDraftFromForm() {
+      if (!$("planFormDate")) return;
+      state.planDraft = readPlanForm();
+      state.planFormDate = state.planDraft.date;
+      state.planFormSite = state.planDraft.siteId;
+      state.planFormTeam = state.planDraft.teamId;
+      state.planFormPhase = state.planDraft.phase;
+    }
+    if ($("planFormSite")) $("planFormSite").addEventListener("change", function () {
+      syncPlanDraftFromForm();
+      const teams = state.data.teams.filter(function (t) { return t.siteId === state.planDraft.siteId; });
+      state.planDraft.teamId = teams[0] ? teams[0].id : "";
+      const site = siteById(state.planDraft.siteId);
+      const phases = sitePhases(site);
+      state.planDraft.phase = phases[0] ? phases[0].name : "";
+      render();
+    });
+    if ($("planFormTeam")) $("planFormTeam").addEventListener("change", function () {
+      syncPlanDraftFromForm();
+      render();
+    });
+    if ($("planNewPhase")) $("planNewPhase").addEventListener("input", function () { state.planNewPhase = this.value; });
+    if ($("planAddPhase")) $("planAddPhase").addEventListener("click", function () {
+      syncPlanDraftFromForm();
+      const name = ($("planNewPhase").value || "").trim();
+      const siteId = $("planFormSite").value;
+      if (!name) return toast("กรุณาใส่ชื่อเฟสงาน", true, true);
+      if (!siteId) return toast("กรุณาเลือกไซต์งาน", true, true);
+      runSave(this, function () {
+        return API.mutate("addSitePhase", { siteId: siteId, name: name });
+      }, 'เพิ่มเฟสงาน "' + name + '" แล้ว ✓', function (result) {
+        state.data = result.data;
+        state.planNewPhase = "";
+        if (state.planDraft) state.planDraft.phase = name;
+        state.planFormPhase = name;
+        render();
+      }).catch(function () {});
+    });
+    if ($("cancelPlanEdit")) $("cancelPlanEdit").addEventListener("click", function () {
+      state.planEditId = "";
+      state.planDraft = null;
+      state.planTab = "today";
+      render();
+    });
+    if ($("saveDailyPlan")) $("saveDailyPlan").addEventListener("click", function () {
+      const payload = readPlanForm();
+      if (!payload.taskTitle) return toast("กรุณาใส่งานที่จะทำวันนี้", true, true);
+      if (!(payload.plannedWorkers >= 1)) return toast("จำนวนคนตามแผนต้องไม่น้อยกว่า 1", true, true);
+      runSave(this, function () {
+        return API.mutate("saveDailyPlan", payload);
+      }, "บันทึกสำเร็จ ✓ " + payload.taskTitle, function (result) {
+        state.data = result.data;
+        state.planEditId = "";
+        state.planDraft = null;
+        state.planDate = payload.date;
+        state.planDateAll = false;
+        state.planTab = "today";
+        render();
+      }).catch(function () {});
+    });
+  }
+
   function render() {
     destroyCharts();
     renderNav();
@@ -1094,6 +1675,7 @@
     }
     if (state.view === "overview") view.innerHTML = overviewHtml();
     else if (state.view === "attendance") view.innerHTML = attendanceHtml();
+    else if (state.view === "plans") view.innerHTML = plansHtml();
     else if (state.view === "construction") view.innerHTML = constructionHtml();
     else if (state.view === "contracts") view.innerHTML = contractsHtml();
     else if (state.view === "advances") view.innerHTML = advancesHtml();
@@ -1101,6 +1683,7 @@
     else view.innerHTML = setupHtml();
     if (state.view === "overview") drawOverviewCharts();
     if (state.view === "finance") drawFinanceCharts();
+    if (state.view === "plans") drawPlanCharts();
     bindView();
   }
 
@@ -1143,6 +1726,7 @@
     });
 
     if (state.view === "attendance") bindAttendance();
+    if (state.view === "plans") bindPlans();
     if (state.view === "construction") bindConstruction();
     if (state.view === "contracts") bindContracts();
     if (state.view === "advances") bindAdvances();
@@ -1698,6 +2282,7 @@
     const hash = (location.hash || "").slice(1);
     if (NAV.some(function (n) { return n.id === hash; })) state.view = hash;
     state.attendanceDate = today();
+    state.planDate = todayBangkok();
     await reloadData();
   }
 

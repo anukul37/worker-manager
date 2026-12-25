@@ -24,13 +24,14 @@
    - `Contracts` `Milestones` `Variations`
    - `ProgressLogs` `Advances` `TeamLogs` `Meta`
    - `Transactions` `Categories` `Accounts`
+   - `DailyPlans`
 6. ใน Google Drive จะมีโฟลเดอร์ `WorkerManager_Photos` และโฟลเดอร์ย่อย `Progress` `Slips` และ `Finance_Slips`
 
 ถ้าต้องการข้อมูลตัวอย่างสำหรับทดลองในชีต ให้รันฟังก์ชัน `seedSampleData` อีกครั้ง ฟังก์ชันนี้จะไม่เขียนทับถ้ามีคนงานอยู่แล้ว
 
 ถ้ารหัสคนงานซ้ำ เช่น มี `W-001` หลายแถว ให้เลือกฟังก์ชัน `repairDuplicateWorkerIds` แล้วกด Run หนึ่งครั้ง ระบบจะไล่รหัสใหม่ให้แถวที่ซ้ำ และบันทึกรายละเอียดไว้ในบันทึกของ Apps Script
 
-หลังอัปเดต `Code.gs` ให้รัน `setupDatabase` อีกครั้งเพื่อสร้างแท็บรายรับ–รายจ่ายโดยไม่ลบข้อมูลเดิม แล้ว Deploy เวอร์ชันใหม่
+หลังอัปเดต `Code.gs` ให้รัน `setupDatabase` อีกครั้งเพื่อสร้างแท็บรายรับ–รายจ่ายและแท็บ `DailyPlans` โดยไม่ลบข้อมูลเดิม แล้ว Deploy เวอร์ชันใหม่
 
 ## 3. เผยแพร่เป็น Web App
 
