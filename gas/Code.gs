@@ -476,6 +476,7 @@ function dispatchWrite_(action, req) {
   if (action === "toggleMilestone") return toggleMilestone_(req);
   if (action === "addVariation") return addVariation_(req);
   if (action === "saveTransaction") return saveTransaction_(req);
+  if (action === "updateTransaction") return updateTransaction_(req);
   if (action === "updateTransactionStatus") return updateTransactionStatus_(req);
   if (action === "deleteTransaction") return deleteTransaction_(req);
   if (action === "saveCategory") return saveCategory_(req);
@@ -740,7 +741,7 @@ function touchResultIds_(action, result) {
     if (action === "addTeamLog") touch_("teamLogs", result.id);
     if (action === "addAdvance" || action === "updateAdvanceStatus") touch_("advances", result.id);
     if (action === "addVariation") touch_("variations", result.id);
-    if (action === "saveTransaction" || action === "updateTransactionStatus") touch_("transactions", result.id);
+    if (action === "saveTransaction" || action === "updateTransaction" || action === "updateTransactionStatus") touch_("transactions", result.id);
     if (action === "saveCategory" || action === "toggleCategoryActive") touch_("categories", result.id);
     if (action === "saveAccount") touch_("accounts", result.id);
     if (action === "toggleMilestone") touch_("milestones", result.id);
@@ -1135,6 +1136,50 @@ function saveTransaction_(req) {
   ]]);
   touch_("transactions", id);
   return { id: id, slipUrl: slip.url };
+}
+
+function updateTransaction_(req) {
+  ensureFinanceSheets_();
+  var title = String(req.title || "").trim();
+  if (!title) throw new Error("กรุณาใส่ชื่อรายการ");
+  var amount = num_(req.amount);
+  if (!(amount > 0)) throw new Error("กรุณาใส่จำนวนเงิน");
+  var values = sheetValues_("Transactions");
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === String(req.id)) {
+      if (String(values[i][10] || "manual") !== "manual") throw new Error("แก้ไขได้เฉพาะรายการที่บันทึกเอง");
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Transactions.length) rowValues.push("");
+      var slipUrl = rowValues[13] || "";
+      var slipId = rowValues[14] || "";
+      if (req.clearSlip) {
+        slipUrl = "";
+        slipId = "";
+      } else if (req.slipPhoto) {
+        var saved = savePhotos_([req.slipPhoto], "Finance_Slips");
+        slipUrl = saved.urls[0] || "";
+        slipId = saved.ids[0] || "";
+      }
+      rowValues[1] = req.date || rowValues[1] || today_();
+      if (req.siteId != null) rowValues[2] = req.siteId;
+      rowValues[3] = req.type === "income" ? "income" : "expense";
+      if (req.category != null) rowValues[4] = req.category;
+      rowValues[5] = title;
+      if (req.counterparty != null) rowValues[6] = req.counterparty;
+      rowValues[7] = req.accountId || rowValues[7] || "ACC-01";
+      rowValues[8] = amount;
+      rowValues[9] = req.status === "pending" ? "pending" : "settled";
+      rowValues[10] = "manual";
+      rowValues[13] = slipUrl;
+      rowValues[14] = slipId;
+      if (req.note != null) rowValues[15] = req.note;
+      rowValues[17] = new Date().toISOString();
+      writeRow_("Transactions", i + 1, rowValues);
+      touch_("transactions", req.id);
+      return { id: req.id, slipUrl: slipUrl };
+    }
+  }
+  throw new Error("ไม่พบรายการ");
 }
 
 function updateTransactionStatus_(req) {
