@@ -154,6 +154,65 @@ const bulk = API.applyLocal(data, "savePayrollPayout", {
 assert(bulk.payout.workerCount === 2, "bulk payout should settle every worker who still has a positive remainder");
 assert(almostEqual(API.workerPayrollView(data, data.workers[1], "2026-12-01", "2026-12-31").remain, 0), "second worker remainder should be 0 after bulk pay");
 assert(almostEqual(API.financeExpenseTotal(data), 1450), "bulk payout cash out should equal earned wages and bonus: 500+500+400+50");
+const bulkRows = data.transactions.filter(function (t) { return t.refType === "payroll" && String(t.refId).indexOf("PP-2") === 0; });
+assert(bulkRows.length === 2, "bulk payout must create one finance row per worker");
+const bulkByName = {};
+bulkRows.forEach(function (row) { bulkByName[row.counterparty] = row; });
+assert(bulkByName["สมชาย"] && bulkByName["สมชาย"].title === "จ่ายค่าแรง สมชาย", "bulk finance row should show the first worker name");
+assert(almostEqual(bulkByName["สมชาย"].amount, 950), "first worker finance amount should be that worker's net payout");
+assert(bulkByName["วิชัย"] && bulkByName["วิชัย"].title === "จ่ายค่าแรง วิชัย", "bulk finance row should show the second worker name");
+assert(almostEqual(bulkByName["วิชัย"].amount, 400), "second worker finance amount should be that worker's net payout");
+assert(bulkRows.every(function (row) { return row.source === "auto_payroll" && row.category === "จ่ายค่าแรง"; }), "per-worker payout rows should keep payroll source and category");
+assert(!data.transactions.some(function (t) { return t.refType === "payroll" && /จ่ายค่าแรง \d+ คน/.test(t.title); }), "bulk payout must not keep a combined finance row");
+
+API.applyLocal(data, "voidPayrollPayout", { id: "PP-2" });
+assert(!data.transactions.some(function (t) { return t.refType === "payroll" && String(t.refId).indexOf("PP-2") === 0; }), "voiding a bulk payout should remove every linked per-worker finance row");
+assert(almostEqual(API.financeExpenseTotal(data), 100), "voiding a bulk payout should leave only the advance cash out");
+
+const legacy = sample();
+API.applyLocal(legacy, "syncAutoTransactions", {});
+legacy.payrollPayouts = [{
+  id: "PP-LEGACY",
+  paidAt: "2026-12-25",
+  periodStart: "2026-12-01",
+  periodEnd: "2026-12-31",
+  accountId: "ACC-03",
+  status: "paid",
+  totalAmount: 1350,
+  workerCount: 2,
+  items: [
+    { workerId: "W-001", workerName: "สมชาย", teamId: "T-01", net: 950 },
+    { workerId: "W-002", workerName: "วิชัย", teamId: "T-01", net: 400 }
+  ]
+}];
+legacy.transactions.push({
+  id: "TX-COMBINED",
+  date: "2026-12-25",
+  siteId: "S-01",
+  type: "expense",
+  category: "จ่ายค่าแรง",
+  title: "จ่ายค่าแรง 2 คน",
+  counterparty: "สมชาย, วิชัย",
+  amount: 1350,
+  status: "settled",
+  source: "auto_payroll",
+  refType: "payroll",
+  refId: "PP-LEGACY:S-01",
+  accountId: "ACC-03"
+});
+const legacyTotalBefore = API.financeExpenseTotal(legacy);
+API.applyLocal(legacy, "syncAutoTransactions", {});
+const migratedRows = legacy.transactions.filter(function (t) { return t.refType === "payroll"; });
+assert(migratedRows.length === 2, "legacy combined bulk rows should split into one finance row per worker on sync");
+assert(!legacy.transactions.some(function (t) { return t.id === "TX-COMBINED" || t.title === "จ่ายค่าแรง 2 คน"; }), "legacy combined finance row should be removed after migration");
+assert(migratedRows.some(function (t) { return t.title === "จ่ายค่าแรง สมชาย" && almostEqual(t.amount, 950); }), "migrated finance rows should keep the first worker net amount");
+assert(migratedRows.some(function (t) { return t.title === "จ่ายค่าแรง วิชัย" && almostEqual(t.amount, 400); }), "migrated finance rows should keep the second worker net amount");
+assert(almostEqual(API.financeExpenseTotal(legacy), legacyTotalBefore), "migrating combined payout rows must not change finance totals");
+API.applyLocal(legacy, "syncAutoTransactions", {});
+assert(legacy.transactions.filter(function (t) { return t.refType === "payroll"; }).length === 2, "resync after migration must not duplicate per-worker finance rows");
+assert(almostEqual(API.financeExpenseTotal(legacy), legacyTotalBefore), "resync after migration must keep the same finance total");
+API.applyLocal(legacy, "voidPayrollPayout", { id: "PP-LEGACY" });
+assert(!legacy.transactions.some(function (t) { return t.refType === "payroll"; }), "voiding a migrated payout should remove per-worker and leftover combined finance rows");
 
 const delta = API.applyDelta(sample(), {
   upsert: { payrollPayouts: [{ id: "PP-DELTA", paidAt: "2026-12-25", periodStart: "2026-12-01", periodEnd: "2026-12-15", totalAmount: 450, status: "paid", items: [{ workerId: "W-001", net: 450 }] }] }
@@ -189,6 +248,8 @@ assert(delta.payrollPayouts[0].id === "PP-DELTA", "delta upsert should prepend p
   assert(gas.indexOf("function upsertPayrollPayoutTransactions_(payoutId)") >= 0, "Apps Script should write payroll payouts into finance");
   assert(gas.indexOf('source: "auto_payroll"') >= 0, "Apps Script payroll finance rows should use auto_payroll");
   assert(gas.indexOf("purgeLaborAccrualTransactions_") >= 0, "Apps Script should purge leftover attendance and bonus accrual rows");
+  assert(gas.indexOf('title: "จ่ายค่าแรง " + name') >= 0, "Apps Script should write one payroll finance title per worker");
+  assert(gas.indexOf('จ่ายค่าแรง " + (names.length') < 0, "Apps Script should not keep combined bulk payroll finance titles");
 
   console.log("payrollPayout tests passed:", passed);
 })().catch(function (err) {

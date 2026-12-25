@@ -11,7 +11,7 @@
     { id: "contracts", label: "งานเหมา", sub: "ทะเบียนสัญญา งวดงาน ประกันผลงาน และ VO", icon: "file" },
     { id: "advances", label: "ค่าแรงคนงาน", sub: "สรุปจ่ายค่าแรง เบิกเงินรายคน และเงินเพิ่มพิเศษ", icon: "cash" },
     { id: "finance", label: "รายรับ–รายจ่าย", sub: "เงินเข้า เงินออก หมวดหมู่ และกระแสเงินสดรายไซต์", icon: "ledger" },
-    { id: "setup", label: "ฐานข้อมูล", sub: "ไซต์ คนงาน เรท OT กลาง และอัตราค่าแรงรายคน", icon: "users" }
+    { id: "setup", label: "ฐานข้อมูล", sub: "ไซต์ คนงาน เรท OT บัญชี และหมวดหมู่รายรับ–รายจ่าย", icon: "users" }
   ];
 
   const ICONS = {
@@ -93,6 +93,7 @@
     finType: "all",
     finCategory: "",
     finQuery: "",
+    finCatOpen: {},
     finFormType: "expense",
     finFormStatus: "settled",
     finSlip: "",
@@ -101,6 +102,9 @@
     finDeleteId: "",
     catName: "",
     catType: "expense",
+    finManageTab: "accounts",
+    finManageEdit: null,
+    finManageDelete: null,
     quickCatName: "",
     planTab: "today",
     planDate: "",
@@ -986,7 +990,7 @@
           ? '<div class="field"><label>จากวันที่</label><input id="payStart" type="date" value="' + esc(range.start) + '"></div>' +
             '<div class="field"><label>ถึงวันที่</label><input id="payEnd" type="date" value="' + esc(range.end) + '"></div>'
           : "") +
-        '<button class="btn sm" data-go="setup" data-setup-tab="ot" data-focus="otSettingsCard" type="button">แก้เรทในหน้าฐานข้อมูล</button>' +
+        '<button class="btn sm" data-go="setup" data-setup-tab="wages" data-focus="otSettingsCard" type="button">แก้เรทในหน้าฐานข้อมูล</button>' +
       '</div><p class="note" style="margin:10px 0 0">' + esc(range.label) + " · " + esc(range.start) + " ถึง " + esc(range.end) + "</p></section>" +
       '<section class="grid kpi-grid">' +
         kpiCard("ค่าแรงปกติ + OT", money(totals.base + totals.otPay), "OT " + totals.otHours + " ชม. · " + money(totals.otPay), "amber", "฿") +
@@ -1254,6 +1258,18 @@
       }).join("");
   }
 
+  function accountTypeLabel(type) {
+    return ({ bank: "โอนบัญชี", cash: "เงินสด", promptpay: "พร้อมเพย์", cheque: "เช็ค" })[type] || type || "-";
+  }
+
+  function financeAccountOptions(selected) {
+    return (state.data.accounts || [])
+      .filter(function (a) { return a.active !== false || a.id === selected; })
+      .map(function (a) {
+        return '<option value="' + esc(a.id) + '"' + (a.id === selected ? " selected" : "") + ">" + esc(a.name) + "</option>";
+      }).join("");
+  }
+
   function monthOptions() {
     const months = {};
     (state.data.transactions || []).forEach(function (t) {
@@ -1275,12 +1291,88 @@
       "</div></section>";
   }
 
+  function financeShareLabel(share) {
+    const pct = Math.round((Number(share) || 0) * 1000) / 10;
+    return pct.toLocaleString("th-TH", { maximumFractionDigits: 1 }) + "%";
+  }
+
+  function financeShareBar(share, tone) {
+    const pct = Math.max(0, Math.min(100, (Number(share) || 0) * 100));
+    return '<div class="fin-share"><div class="progress' + (tone === "income" ? " ok" : "") + '"><span style="width:' + pct + '%"></span></div><span class="num">' + financeShareLabel(share) + "</span></div>";
+  }
+
+  function financeCategoryKey(type, name) {
+    return String(type || "") + ":" + String(name || "");
+  }
+
+  function financeCategoryTableHtml(breakdown, tone) {
+    const amountClass = tone === "income" ? "amount-in" : "amount-out";
+    if (!breakdown.categories.length) {
+      return '<div class="empty">ยังไม่มี' + (tone === "income" ? "รายรับ" : "รายจ่าย") + "ตามหมวดในช่วงนี้</div>";
+    }
+    return '<div class="fin-cat-list"><div class="fin-cat-line fin-cat-head"><span>หมวดหมู่</span><span>จำนวนรายการ</span><span>ยอดรวม</span><span>สัดส่วน</span><span></span></div>' +
+      breakdown.categories.map(function (cat) {
+        const key = financeCategoryKey(tone, cat.name);
+        const open = Boolean(state.finCatOpen && state.finCatOpen[key]);
+        const items = open ? cat.items.map(function (t) {
+          return '<div class="fin-cat-item"><span>' + esc(t.date || "") + " · " + esc(t.title || t.category || "") +
+            (t.counterparty ? " · " + esc(t.counterparty) : "") + '</span><b class="num ' + amountClass + '">' +
+            (tone === "income" ? "+" : "-") + baht(t.amount) + "</b></div>";
+        }).join("") : "";
+        return '<div class="fin-cat-line fin-cat-row' + (open ? " open" : "") + '">' +
+          '<button class="fin-cat-name" type="button" data-fin-cat-toggle="' + esc(tone) + '" data-fin-cat-name="' + esc(cat.name) + '">' +
+            esc(cat.name) + "</button>" +
+          '<span class="num fin-cat-count">' + cat.count + " รายการ</span>" +
+          '<b class="num ' + amountClass + '">' + baht(cat.amount) + "</b>" +
+          financeShareBar(cat.share, tone) +
+          '<button class="btn sm" type="button" data-fin-cat-open="' + esc(tone) + '" data-fin-cat-name="' + esc(cat.name) + '">ดูรายการ</button>' +
+          "</div>" +
+          (open ? '<div class="fin-cat-detail">' + (items || '<div class="note">ไม่มีรายการในหมวดนี้</div>') + "</div>" : "");
+      }).join("") +
+      '<div class="fin-cat-line fin-cat-total"><span>รวม' + (tone === "income" ? "รายรับ" : "รายจ่าย") + '</span><span class="num fin-cat-count">' +
+        breakdown.count + ' รายการ</span><b class="num ' + amountClass + '">' + baht(breakdown.total) + '</b><span class="num">100%</span><span></span></div></div>';
+  }
+
+  function financeCategoryBreakdownHtml(rows) {
+    const income = API.financeCategoryBreakdown(rows, "income");
+    const expense = API.financeCategoryBreakdown(rows, "expense");
+    return (
+      '<section class="card" id="finCategoryBreakdown"><div class="card-head"><h2>สรุปรายรับ-รายจ่ายตามหมวดหมู่</h2>' +
+        '<span class="note">กดชื่อหมวดเพื่อดูรายการ หรือกดดูรายการเพื่อกรองในแท็บรายการทั้งหมด</span></div>' +
+        '<div class="fin-cat-grid">' +
+          '<article class="fin-cat-panel"><h3>รายรับตามหมวดหมู่</h3>' + financeCategoryTableHtml(income, "income") + "</article>" +
+          '<article class="fin-cat-panel"><h3>รายจ่ายตามหมวดหมู่</h3>' + financeCategoryTableHtml(expense, "expense") + "</article>" +
+        "</div>" +
+        '<div class="subtotal-bar fin-cat-net"><span>รายรับรวม <b class="amount-in num">' + baht(income.total) + "</b></span>" +
+          '<span>รายจ่ายรวม <b class="amount-out num">' + baht(expense.total) + "</b></span>" +
+          '<span>สุทธิ <b class="num">' + baht(income.total - expense.total) + "</b></span></div>" +
+      "</section>"
+    );
+  }
+
+  function financeExpenseLegendHtml(breakdown) {
+    if (!breakdown.categories.length) return '<div class="empty">ยังไม่มีรายจ่ายตามหมวด</div>';
+    return '<div class="fin-donut-legend">' + breakdown.categories.map(function (cat, index) {
+      return '<button class="fin-donut-legend-row" type="button" data-fin-cat-open="expense" data-fin-cat-name="' + esc(cat.name) + '">' +
+        '<i style="background:' + financeDonutColor(index) + '"></i>' +
+        '<span class="fin-donut-legend-name">' + esc(cat.name) + "</span>" +
+        '<span class="num amount-out">' + baht(cat.amount) + "</span>" +
+        '<span class="num note">' + financeShareLabel(cat.share) + "</span></button>";
+    }).join("") + "</div>";
+  }
+
+  function financeDonutColor(index) {
+    const colors = ["#EA580C", "#0F172A", "#0F766E", "#D97706", "#0369A1", "#BE123C", "#4338CA", "#4D7C0F"];
+    return colors[index % colors.length];
+  }
+
   function financeOverviewHtml() {
     const rows = financeRows();
     const income = rows.filter(function (t) { return t.type === "income" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
     const expense = rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
     const pending = rows.filter(function (t) { return t.status === "pending"; });
     const pendingSum = pending.reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+    const expenseBreakdown = API.financeCategoryBreakdown(rows, "expense");
     const accounts = state.data.accounts || [];
     const accountRows = accounts.map(function (acc) {
       const inn = rows.filter(function (t) { return t.accountId === acc.id && t.type === "income" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
@@ -1308,13 +1400,15 @@
         kpiCard("รายการรอดำเนินการ (รอรับ / รอจ่าย)", pending.length + " · " + baht(pendingSum), "ยังไม่ตัดยอดเงินสด", "rose", "!") +
       "</section>" +
       '<section class="card"><p class="note">รายจ่ายค่าแรงนับเฉพาะเงินที่จ่ายออกจริง คือเงินเบิกรายคน และยอดจ่ายค่าแรงสุทธิหลังหักเบิก ค่าแรงจากเช็กชื่อและเงินเพิ่มพิเศษยังไม่ถูกนับจนกว่าจะกดจ่ายค่าแรง</p></section>' +
+      financeCategoryBreakdownHtml(rows) +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>รายรับ vs รายจ่าย รายเดือน</h2></div><div class="chart-box"><canvas id="finMonthBars"></canvas></div></article>' +
-        '<article class="card"><div class="card-head"><h2>สัดส่วนรายจ่ายตามหมวด</h2></div><div class="chart-box"><canvas id="finExpenseDonut"></canvas></div></article>' +
+        '<article class="card"><div class="card-head"><h2>สัดส่วนรายจ่ายตามหมวด</h2></div><div class="fin-donut-layout"><div class="chart-box sm"><canvas id="finExpenseDonut"></canvas></div>' +
+          financeExpenseLegendHtml(expenseBreakdown) + "</div></article>" +
       "</section>" +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>กระแสเงินสดสุทธิรายไซต์</h2></div><div class="chart-box"><canvas id="finSiteBars"></canvas></div></article>' +
-        '<article class="card"><div class="card-head"><h2>สรุปยอดบัญชี</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>บัญชี</th><th>เงินเข้า</th><th>เงินออก</th><th>คงเหลือ</th></tr></thead><tbody>' +
+        '<article class="card"><div class="card-head"><h2>สรุปยอดบัญชี</h2><button class="btn sm" data-go="setup" data-setup-tab="financeLists" data-focus="financeListsCard" type="button">จัดการในฐานข้อมูล</button></div><div class="table-wrap"><table class="compact"><thead><tr><th>บัญชี</th><th>เงินเข้า</th><th>เงินออก</th><th>คงเหลือ</th></tr></thead><tbody>' +
           (accountRows || '<tr><td colspan="4" class="empty">ยังไม่มีบัญชี</td></tr>') +
         "</tbody></table></div></article>" +
       "</section>"
@@ -1387,7 +1481,7 @@
             '<div class="quick-cat" style="margin-top:8px"><input id="quickCatName" placeholder="ชื่อหมวดใหม่" value="' + esc(state.quickCatName) + '">' +
             '<button class="btn sm" id="quickAddCat" type="button">+ เพิ่มหมวดด่วน</button></div></div>' +
           '<div class="field"><label>บัญชี / ช่องทางจ่าย</label><select id="txAccount">' +
-            (state.data.accounts || []).map(function (a) { return '<option value="' + a.id + '">' + esc(a.name) + "</option>"; }).join("") + "</select></div>" +
+            financeAccountOptions("") + "</select></div>" +
           '<div class="field"><label>ชื่อรายการ *</label><input id="txTitle" placeholder="เช่น ซื้อปูนซีเมนต์"></div>' +
           '<div class="field"><label>จำนวนเงิน (บาท) *</label><input id="txAmount" type="number" min="0" value="0"></div>' +
           '<div class="field"><label>วันที่รายการ</label><input id="txDate" type="date" value="' + today() + '"></div>' +
@@ -1419,7 +1513,7 @@
           state.data.sites.map(function (s) { return '<option value="' + s.id + '"' + (s.id === draft.siteId ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") + "</select></div>" +
         '<div class="field"><label>หมวดหมู่</label><select id="editTxCategory">' + categoryNameOptions(type, draft.category, true) + "</select></div>" +
         '<div class="field"><label>บัญชี / ช่องทางจ่าย</label><select id="editTxAccount">' +
-          (state.data.accounts || []).map(function (a) { return '<option value="' + a.id + '"' + (a.id === draft.accountId ? " selected" : "") + ">" + esc(a.name) + "</option>"; }).join("") + "</select></div>" +
+          financeAccountOptions(draft.accountId) + "</select></div>" +
         '<div class="field"><label>ชื่อรายการ *</label><input id="editTxTitle" value="' + esc(draft.title || "") + '" placeholder="เช่น ซื้อปูนซีเมนต์"></div>' +
         '<div class="field"><label>จำนวนเงิน (บาท) *</label><input id="editTxAmount" type="number" min="0" value="' + esc(draft.amount) + '"></div>' +
         '<div class="field"><label>วันที่รายการ</label><input id="editTxDate" type="date" value="' + esc(draft.date || today()) + '"></div>' +
@@ -1625,22 +1719,179 @@
       return (a.sortOrder || 0) - (b.sortOrder || 0);
     });
     return (
-      '<section class="card"><div class="card-head"><h2>เพิ่มหมวดหมู่เอง</h2></div><div class="form-grid">' +
-        '<div class="field"><label>ฝั่ง</label><select id="catType"><option value="expense"' + (state.catType === "expense" ? " selected" : "") +
-          '>ฝั่งรายจ่าย</option><option value="income"' + (state.catType === "income" ? " selected" : "") + ">ฝั่งรายรับ</option></select></div>" +
-        '<div class="field"><label>ชื่อหมวดหมู่</label><input id="catName" value="' + esc(state.catName) + '" placeholder="เช่น ค่าน้ำมันเครื่องจักร"></div>' +
-      '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveCat" type="button">+ เพิ่มหมวดหมู่</button></div></section>' +
-      '<section class="card"><div class="card-head"><h2>รายการหมวดหมู่</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ประเภท</th><th>ใช้แล้ว</th><th>ชนิด</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+      '<section class="card"><div class="card-head"><h2>หมวดหมู่รายรับ–รายจ่าย</h2>' +
+        '<button class="btn sm" data-go="setup" data-setup-tab="financeLists" data-focus="financeListsCard" type="button">จัดการในฐานข้อมูล</button></div>' +
+        '<p class="note">เพิ่ม แก้ไขชื่อ หรือลบบัญชีและหมวดหมู่ได้ที่หน้าฐานข้อมูล แท็บ บัญชีและหมวดหมู่</p></section>' +
+      '<section class="card"><div class="card-head"><h2>รายการหมวดหมู่</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ประเภท</th><th>ใช้แล้ว</th><th>ชนิด</th><th>สถานะ</th></tr></thead><tbody>' +
         rows.map(function (c) {
           const used = (state.data.transactions || []).filter(function (t) { return t.category === c.name; }).length;
           return "<tr><td>" + esc(c.id) + "</td><td>" + esc(c.name) + "</td><td>" + (c.type === "income" ? "รายรับ" : "รายจ่าย") +
-            "</td><td class='num'>" + used + "</td><td>" + (c.isSystem ? "ผูกอัตโนมัติ (ล็อก)" : "กำหนดเอง") +
-            "</td><td>" + (c.active === false ? "ซ่อนไว้" : "เปิดใช้") + "</td><td>" +
-            (c.isSystem ? '<span class="note">ล็อก</span>' : '<button class="btn sm" data-toggle-cat="' + c.id + '" type="button">' + (c.active === false ? "เปิดใช้" : "ซ่อน") + "</button>") +
-            "</td></tr>";
+            "</td><td class='num'>" + used + "</td><td>" + (c.isSystem ? "เริ่มต้น" : "กำหนดเอง") +
+            "</td><td>" + (c.active === false ? "ซ่อนไว้" : "เปิดใช้") + "</td></tr>";
         }).join("") +
       "</tbody></table></div></section>"
     );
+  }
+
+  function setupFinanceListsHtml() {
+    const edit = state.finManageEdit || null;
+    const accounts = (state.data.accounts || []).slice();
+    const categories = (state.data.categories || []).slice().sort(function (a, b) {
+      if (a.type !== b.type) return a.type === "expense" ? -1 : 1;
+      return (a.sortOrder || 0) - (b.sortOrder || 0);
+    });
+    return (
+      '<section class="card" id="financeListsCard"><div class="card-head"><h2>บัญชี</h2><span class="note">ใช้ในรายรับ–รายจ่ายและหน้าจ่ายค่าแรง</span></div>' +
+        '<div class="form-grid">' +
+          '<div class="field span-2"><label>ชื่อบัญชี</label><input id="manageAccName" value="' + esc(edit && edit.kind === "account" ? edit.name : "") + '" placeholder="เช่น บัญชีกรุงเทพ"></div>' +
+          '<div class="field"><label>ประเภท</label><select id="manageAccType">' +
+            [["bank", "โอนบัญชี"], ["cash", "เงินสด"], ["promptpay", "พร้อมเพย์"], ["cheque", "เช็ค"]].map(function (opt) {
+              const selected = edit && edit.kind === "account" ? edit.type === opt[0] : opt[0] === "bank";
+              return '<option value="' + opt[0] + '"' + (selected ? " selected" : "") + ">" + opt[1] + "</option>";
+            }).join("") +
+          "</select></div>" +
+          '<div class="field"><label>ยอดยกมา</label><input id="manageAccOpen" type="number" value="' + esc(edit && edit.kind === "account" ? edit.openingBalance : 0) + '"></div>' +
+        "</div>" +
+        '<div class="actions" style="margin-top:12px"><button class="btn primary" id="saveManageAccount" type="button">' +
+          (edit && edit.kind === "account" ? "บันทึกการแก้ไขบัญชี" : "+ เพิ่มบัญชี") + "</button>" +
+          (edit && edit.kind === "account" ? '<button class="btn" id="cancelManageEdit" type="button">ยกเลิกแก้ไข</button>' : "") +
+        "</div>" +
+        '<div class="table-wrap setup-list-wrap" style="margin-top:14px"><table class="compact setup-list-table"><thead><tr><th>บัญชี</th><th>ประเภท</th><th>ยอดยกมา</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        (accounts.length ? accounts.map(function (a) {
+          return "<tr><td>" + esc(a.name) + "</td><td>" + esc(accountTypeLabel(a.type)) + "</td><td class='num'>" + baht(a.openingBalance) + "</td><td>" + (a.active === false ? "ซ่อนไว้" : "เปิดใช้") +
+            "</td><td><div class='actions'><button class='btn sm' data-edit-acc='" + esc(a.id) + "' type='button'>แก้ไข</button>" +
+            "<button class='btn sm rose' data-del-acc='" + esc(a.id) + "' type='button'>ลบ</button></div></td></tr>";
+        }).join("") : '<tr><td colspan="5" class="empty">ยังไม่มีบัญชี</td></tr>') +
+        "</tbody></table></div></section>" +
+      '<section class="card" id="financeCategoriesCard"><div class="card-head"><h2>หมวดหมู่รายรับ–รายจ่าย</h2><span class="note">เปลี่ยนชื่อแล้วรายการเก่ายังตามชื่อใหม่</span></div>' +
+        '<div class="form-grid">' +
+          '<div class="field"><label>ฝั่ง</label><select id="manageCatType"><option value="expense"' + (!(edit && edit.kind === "category") || edit.type !== "income" ? " selected" : "") +
+            '>ฝั่งรายจ่าย</option><option value="income"' + (edit && edit.kind === "category" && edit.type === "income" ? " selected" : "") + ">ฝั่งรายรับ</option></select></div>" +
+          '<div class="field"><label>ชื่อหมวดหมู่</label><input id="manageCatName" value="' + esc(edit && edit.kind === "category" ? edit.name : "") + '" placeholder="เช่น ค่าน้ำมันเครื่องจักร"></div>' +
+        "</div>" +
+        '<div class="actions" style="margin-top:12px"><button class="btn primary" id="saveManageCategory" type="button">' +
+          (edit && edit.kind === "category" ? "บันทึกการแก้ไขหมวดหมู่" : "+ เพิ่มหมวดหมู่") + "</button>" +
+          (edit && edit.kind === "category" ? '<button class="btn" id="cancelManageEdit" type="button">ยกเลิกแก้ไข</button>' : "") +
+        "</div>" +
+        '<div class="table-wrap setup-list-wrap" style="margin-top:14px"><table class="compact setup-list-table"><thead><tr><th>หมวดหมู่</th><th>ฝั่ง</th><th>ใช้แล้ว</th><th>ชนิด</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        (categories.length ? categories.map(function (c) {
+          const used = (state.data.transactions || []).filter(function (t) { return t.category === c.name; }).length;
+          return "<tr><td>" + esc(c.name) + "</td><td>" + (c.type === "income" ? "รายรับ" : "รายจ่าย") + "</td><td class='num'>" + used +
+            "</td><td>" + (c.isSystem ? "เริ่มต้น" : "กำหนดเอง") + "</td><td>" + (c.active === false ? "ซ่อนไว้" : "เปิดใช้") +
+            "</td><td><div class='actions'><button class='btn sm' data-edit-cat='" + esc(c.id) + "' type='button'>แก้ไข</button>" +
+            '<button class="btn sm" data-toggle-cat="' + esc(c.id) + '" type="button">' + (c.active === false ? "เปิดใช้" : "ซ่อน") + "</button>" +
+            (!c.isSystem ? "<button class='btn sm rose' data-del-cat='" + esc(c.id) + "' type='button'>ลบ</button>" : "") +
+            "</div></td></tr>";
+        }).join("") : '<tr><td colspan="6" class="empty">ยังไม่มีหมวดหมู่</td></tr>') +
+        "</tbody></table></div></section>"
+    );
+  }
+
+  function openFinanceManageDelete(kind, id) {
+    const row = kind === "account"
+      ? (state.data.accounts || []).find(function (a) { return a.id === id; })
+      : (state.data.categories || []).find(function (c) { return c.id === id; });
+    if (!row) return toast(kind === "account" ? "ไม่พบบัญชี" : "ไม่พบหมวดหมู่", true, true);
+    state.finManageDelete = { kind: kind, id: id, name: row.name };
+    if ($("financeManageDeleteTitle")) $("financeManageDeleteTitle").textContent = kind === "account" ? "ยืนยันการลบบัญชี" : "ยืนยันการลบหมวดหมู่";
+    if ($("financeManageDeleteBody")) $("financeManageDeleteBody").textContent = "ต้องการลบ \"" + row.name + "\" หรือไม่ การลบนี้ย้อนกลับไม่ได้";
+    $("financeManageDeleteModal").classList.add("open");
+  }
+
+  function closeFinanceManageDelete() {
+    if ($("financeManageDeleteModal")) $("financeManageDeleteModal").classList.remove("open");
+    state.finManageDelete = null;
+  }
+
+  function confirmFinanceManageDelete() {
+    const pending = state.finManageDelete;
+    if (!pending) return closeFinanceManageDelete();
+    const btn = $("confirmFinanceManageDeleteBtn");
+    runSave(btn, function () {
+      return API.mutate(pending.kind === "account" ? "deleteAccount" : "deleteCategory", { id: pending.id });
+    }, "บันทึกสำเร็จ ✓ ลบแล้ว", function (result) {
+      state.data = result.data;
+      closeFinanceManageDelete();
+      render();
+    }).catch(function () {});
+  }
+
+  function bindFinanceManageForm() {
+    const body = $("view");
+    if (!body) return;
+    if ($("cancelManageEdit")) $("cancelManageEdit").addEventListener("click", function () {
+      state.finManageEdit = null;
+      render();
+    });
+    if ($("saveManageAccount")) $("saveManageAccount").addEventListener("click", function () {
+      const name = ($("manageAccName").value || "").trim();
+      if (!name) return toast("กรุณาใส่ชื่อบัญชี", true, true);
+      const edit = state.finManageEdit && state.finManageEdit.kind === "account" ? state.finManageEdit : null;
+      runSave(this, function () {
+        return API.mutate("saveAccount", {
+          id: edit ? edit.id : undefined,
+          name: name,
+          type: $("manageAccType").value,
+          openingBalance: Number($("manageAccOpen").value) || 0,
+          active: edit ? edit.active !== false : true
+        });
+      }, "บันทึกสำเร็จ ✓ บัญชี " + name, function (result) {
+        state.data = result.data;
+        state.finManageEdit = null;
+        render();
+      }).catch(function () {});
+    });
+    if ($("saveManageCategory")) $("saveManageCategory").addEventListener("click", function () {
+      const name = ($("manageCatName").value || "").trim();
+      if (!name) return toast("กรุณาใส่ชื่อหมวดหมู่", true, true);
+      const edit = state.finManageEdit && state.finManageEdit.kind === "category" ? state.finManageEdit : null;
+      runSave(this, function () {
+        return API.mutate("saveCategory", {
+          id: edit ? edit.id : undefined,
+          name: name,
+          type: $("manageCatType").value,
+          active: edit ? edit.active !== false : true
+        });
+      }, "บันทึกสำเร็จ ✓ หมวดหมู่ " + name, function (result) {
+        state.data = result.data;
+        if (edit && state.finCategory === edit.name) state.finCategory = name;
+        state.finManageEdit = null;
+        render();
+      }).catch(function () {});
+    });
+    body.querySelectorAll("[data-edit-acc]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const acc = (state.data.accounts || []).find(function (a) { return a.id === btn.getAttribute("data-edit-acc"); });
+        if (!acc) return;
+        state.finManageEdit = { kind: "account", id: acc.id, name: acc.name, type: acc.type, openingBalance: acc.openingBalance, active: acc.active };
+        render();
+      });
+    });
+    body.querySelectorAll("[data-edit-cat]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const cat = (state.data.categories || []).find(function (c) { return c.id === btn.getAttribute("data-edit-cat"); });
+        if (!cat) return;
+        state.finManageEdit = { kind: "category", id: cat.id, name: cat.name, type: cat.type, active: cat.active };
+        render();
+      });
+    });
+    body.querySelectorAll("[data-del-acc]").forEach(function (btn) {
+      btn.addEventListener("click", function () { openFinanceManageDelete("account", btn.getAttribute("data-del-acc")); });
+    });
+    body.querySelectorAll("[data-del-cat]").forEach(function (btn) {
+      btn.addEventListener("click", function () { openFinanceManageDelete("category", btn.getAttribute("data-del-cat")); });
+    });
+    body.querySelectorAll("[data-toggle-cat]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const catId = btn.getAttribute("data-toggle-cat");
+        runSave(btn, function () {
+          return API.mutate("toggleCategoryActive", { id: catId });
+        }, "บันทึกสำเร็จ ✓ อัปเดตสถานะหมวดหมู่", function (result) {
+          state.data = result.data;
+          render();
+        }).catch(function () {});
+      });
+    });
   }
 
   function financeHtml() {
@@ -1677,23 +1928,35 @@
         options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { font: { family: "IBM Plex Sans Thai" } } } } }
       }));
     }
-    const byCat = {};
-    rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).forEach(function (t) {
-      byCat[t.category || "หมวดอื่นๆ"] = (byCat[t.category || "หมวดอื่นๆ"] || 0) + (Number(t.amount) || 0);
-    });
-    const ranked = Object.keys(byCat).map(function (k) { return { name: k, value: byCat[k] }; }).sort(function (a, b) { return b.value - a.value; });
-    const top = ranked.slice(0, 3);
-    const other = ranked.slice(3).reduce(function (s, r) { return s + r.value; }, 0);
-    if (other) top.push({ name: "หมวดอื่นๆ", value: other });
+    const expenseBreakdown = API.financeCategoryBreakdown(rows, "expense");
     const donut = $("finExpenseDonut");
     if (donut) {
       state.charts.push(new Chart(donut, {
         type: "doughnut",
         data: {
-          labels: top.map(function (r) { return r.name; }),
-          datasets: [{ data: top.map(function (r) { return r.value; }), backgroundColor: ["#EA580C", "#0F172A", "#0F766E", "#D97706"], borderWidth: 0 }]
+          labels: expenseBreakdown.categories.map(function (r) { return r.name; }),
+          datasets: [{
+            data: expenseBreakdown.categories.map(function (r) { return r.amount; }),
+            backgroundColor: expenseBreakdown.categories.map(function (_, index) { return financeDonutColor(index); }),
+            borderWidth: 0
+          }]
         },
-        options: { plugins: { legend: { position: "bottom", labels: { font: { family: "IBM Plex Sans Thai" } } } }, cutout: "62%", maintainAspectRatio: false }
+        options: {
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: function (ctx) {
+                  const cat = expenseBreakdown.categories[ctx.dataIndex];
+                  if (!cat) return "";
+                  return cat.name + " · " + baht(cat.amount) + " · " + financeShareLabel(cat.share);
+                }
+              }
+            }
+          },
+          cutout: "62%",
+          maintainAspectRatio: false
+        }
       }));
     }
     const siteCanvas = $("finSiteBars");
@@ -1764,8 +2027,9 @@
     });
 
     if (!state.setupTab) state.setupTab = "registry";
+    if (state.setupTab === "ot" || state.setupTab === "rates") state.setupTab = "wages";
     const toolbar = '<section class="card"><div class="subtabs">' +
-      [["registry", "เพิ่มงาน / คนงาน & ทะเบียน"], ["ot", "ตั้งค่าเรท OT กลาง"], ["rates", "อัตราค่าแรงและเรท OT รายคน"]].map(function (t) {
+      [["registry", "เพิ่มงาน / คนงาน & ทะเบียน"], ["wages", "ค่าแรงและเรท OT"], ["financeLists", "บัญชีและหมวดหมู่"]].map(function (t) {
         return '<button class="btn sm' + (state.setupTab === t[0] ? " on" : "") + '" data-setup-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
       }).join("") +
       "</div></section>";
@@ -1859,8 +2123,8 @@
       "</section>";
 
     let body = registryHtml;
-    if (state.setupTab === "ot") body = otHtml;
-    if (state.setupTab === "rates") body = ratesHtml;
+    if (state.setupTab === "wages") body = otHtml + ratesHtml;
+    if (state.setupTab === "financeLists") body = setupFinanceListsHtml();
     return toolbar + body;
   }
 
@@ -2504,7 +2768,7 @@
         const focus = btn.getAttribute("data-focus");
         if (state.view === "setup") {
           if (setupTab) state.setupTab = setupTab;
-          else if (focus === "otSettingsCard") state.setupTab = "ot";
+          else if (focus === "otSettingsCard") state.setupTab = "wages";
           else if (focus === "jobForm" || focus === "workerForm") state.setupTab = "registry";
         }
         location.hash = state.view;
@@ -2800,10 +3064,10 @@
     }
     if ($("payrollAccount")) {
       const accounts = (state.data.accounts || []).filter(function (a) { return a.active !== false; });
-      if (!state.payAccountId) state.payAccountId = (accounts[0] && accounts[0].id) || "ACC-02";
-      $("payrollAccount").innerHTML = accounts.map(function (a) {
-        return '<option value="' + esc(a.id) + '"' + (a.id === state.payAccountId ? " selected" : "") + ">" + esc(a.name) + "</option>";
-      }).join("");
+      if (!state.payAccountId || !accounts.some(function (a) { return a.id === state.payAccountId; })) {
+        state.payAccountId = (accounts[0] && accounts[0].id) || "ACC-02";
+      }
+      $("payrollAccount").innerHTML = financeAccountOptions(state.payAccountId);
     }
     if ($("payrollPaidAt") && !$("payrollPaidAt").value) $("payrollPaidAt").value = state.payPaidAt || today();
     if ($("payrollSlipPreview")) {
@@ -2997,6 +3261,23 @@
     if ($("resetFinFilter")) $("resetFinFilter").addEventListener("click", function () {
       state.finSite = ""; state.finMonth = ""; state.finIncludeAuto = true; render();
     });
+    $("view").querySelectorAll("[data-fin-cat-toggle]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const key = financeCategoryKey(btn.getAttribute("data-fin-cat-toggle"), btn.getAttribute("data-fin-cat-name"));
+        state.finCatOpen = state.finCatOpen || {};
+        state.finCatOpen[key] = !state.finCatOpen[key];
+        render();
+      });
+    });
+    $("view").querySelectorAll("[data-fin-cat-open]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.financeTab = "ledger";
+        state.finType = btn.getAttribute("data-fin-cat-open") || "all";
+        state.finCategory = btn.getAttribute("data-fin-cat-name") || "";
+        state.finQuery = "";
+        render();
+      });
+    });
     $("view").querySelectorAll("[data-fin-type]").forEach(function (btn) {
       btn.addEventListener("click", function () { state.finType = btn.getAttribute("data-fin-type"); render(); });
     });
@@ -3098,7 +3379,7 @@
         const catId = btn.getAttribute("data-toggle-cat");
         runOptimistic(btn, function () {
           const cat = (state.data.categories || []).find(function (c) { return c.id === catId; });
-          if (!cat || cat.isSystem) return;
+          if (!cat) return;
           cat.active = cat.active === false;
         }, function () {
           return API.mutate("toggleCategoryActive", { id: catId });
@@ -3156,10 +3437,12 @@
     });
     ["otMode", "otMultiplier", "otHoursDay", "otFixedRate", "otRounding"].forEach(function (id) {
       if ($(id)) $(id).addEventListener("input", function () {
+        captureSetupDrafts();
         state.otDraft = readOtDraftFromForm();
         render();
       });
       if ($(id) && $(id).tagName === "SELECT") $(id).addEventListener("change", function () {
+        captureSetupDrafts();
         state.otDraft = readOtDraftFromForm();
         render();
       });
@@ -3349,6 +3632,7 @@
         }, "✓ บันทึกแล้ว · " + name + " · " + baht(rate) + " · " + (team ? team.name : "ไม่ระบุทีม")).catch(function () {});
       });
     });
+    if (state.setupTab === "financeLists") bindFinanceManageForm();
   }
 
   function openSettings() {
@@ -3498,7 +3782,7 @@
     if ($("goOtSettingsBtn")) $("goOtSettingsBtn").addEventListener("click", function () {
       closeSettings();
       state.view = "setup";
-      state.setupTab = "ot";
+      state.setupTab = "wages";
       location.hash = "setup";
       render();
       if ($("otSettingsCard")) $("otSettingsCard").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3512,6 +3796,9 @@
     if ($("cancelFinanceDeleteBtn")) $("cancelFinanceDeleteBtn").addEventListener("click", closeFinanceDelete);
     if ($("confirmFinanceDeleteBtn")) $("confirmFinanceDeleteBtn").addEventListener("click", confirmFinanceDelete);
     if ($("financeDeleteModal")) $("financeDeleteModal").addEventListener("click", function (ev) { if (ev.target === $("financeDeleteModal")) closeFinanceDelete(); });
+    if ($("cancelFinanceManageDeleteBtn")) $("cancelFinanceManageDeleteBtn").addEventListener("click", closeFinanceManageDelete);
+    if ($("confirmFinanceManageDeleteBtn")) $("confirmFinanceManageDeleteBtn").addEventListener("click", confirmFinanceManageDelete);
+    if ($("financeManageDeleteModal")) $("financeManageDeleteModal").addEventListener("click", function (ev) { if (ev.target === $("financeManageDeleteModal")) closeFinanceManageDelete(); });
     if ($("closePayrollPayBtn")) $("closePayrollPayBtn").addEventListener("click", closePayrollPayModal);
     if ($("cancelPayrollPayBtn")) $("cancelPayrollPayBtn").addEventListener("click", closePayrollPayModal);
     if ($("payrollPayModal")) $("payrollPayModal").addEventListener("click", function (ev) { if (ev.target === $("payrollPayModal")) closePayrollPayModal(); });
