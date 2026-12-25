@@ -101,6 +101,7 @@
     data.transactions = data.transactions || [];
     data.categories = data.categories && data.categories.length ? data.categories : (global.MockData.defaultCategories ? global.MockData.defaultCategories() : []);
     data.accounts = data.accounts && data.accounts.length ? data.accounts : (global.MockData.defaultAccounts ? global.MockData.defaultAccounts() : []);
+    data.dailyPlans = data.dailyPlans || [];
     return data;
   }
 
@@ -111,11 +112,12 @@
         const parsed = JSON.parse(raw);
         if (parsed && parsed.workers && parsed.workers.length) {
           const shaped = ensureShape(parsed);
-          if (!parsed.transactions || !parsed.categories || !parsed.accounts) {
+          if (!parsed.transactions || !parsed.categories || !parsed.accounts || !parsed.dailyPlans) {
             const seed = global.MockData.createSeed();
             if (!parsed.transactions) shaped.transactions = seed.transactions || [];
             if (!parsed.categories) shaped.categories = seed.categories || [];
             if (!parsed.accounts) shaped.accounts = seed.accounts || [];
+            if (!parsed.dailyPlans) shaped.dailyPlans = seed.dailyPlans || [];
             saveDemo(shaped);
           }
           return shaped;
@@ -159,6 +161,23 @@
   function workerSeq(value) {
     const m = String(value || "").match(/(\d+)\s*$/);
     return m ? parseInt(m[1], 10) || 0 : 0;
+  }
+
+  function nextDailyPlanId(data) {
+    let max = 0;
+    const used = {};
+    (data.dailyPlans || []).forEach(function (p) {
+      const n = workerSeq(p.id);
+      if (n > max) max = n;
+      if (p.id) used[String(p.id)] = true;
+    });
+    let seq = max + 1;
+    let id = "PL-" + String(seq).padStart(3, "0");
+    while (used[id]) {
+      seq += 1;
+      id = "PL-" + String(seq).padStart(3, "0");
+    }
+    return id;
   }
 
   function nextWorkerCode(data) {
@@ -736,6 +755,108 @@
       return syncAutoTransactionsLocal(data);
     }
 
+    if (action === "saveDailyPlan") {
+      const date = payload.date || todayIso();
+      const siteId = String(payload.siteId || "").trim();
+      const teamId = String(payload.teamId || "").trim();
+      const taskTitle = String(payload.taskTitle || "").trim();
+      const plannedWorkers = Number(payload.plannedWorkers) || 0;
+      if (!date) throw new Error("กรุณาเลือกวันที่");
+      if (!siteId) throw new Error("กรุณาเลือกไซต์งาน");
+      if (!teamId) throw new Error("กรุณาเลือกทีม");
+      if (!taskTitle) throw new Error("กรุณาใส่งานที่จะทำวันนี้");
+      if (!(plannedWorkers >= 1)) throw new Error("จำนวนคนตามแผนต้องไม่น้อยกว่า 1");
+      const status = payload.status || "planned";
+      if (["planned", "doing", "done", "delayed"].indexOf(status) < 0) throw new Error("สถานะแผนงานไม่ถูกต้อง");
+      data.dailyPlans = data.dailyPlans || [];
+      const existing = payload.id ? data.dailyPlans.find(function (p) { return p.id === payload.id; }) : null;
+      const plan = {
+        id: existing ? existing.id : nextDailyPlanId(data),
+        date: date,
+        siteId: siteId,
+        teamId: teamId,
+        phase: String(payload.phase || "").trim(),
+        shift: String(payload.shift || "08:00–17:00").trim() || "08:00–17:00",
+        taskTitle: taskTitle,
+        targetNote: String(payload.targetNote || "").trim(),
+        plannedWorkers: plannedWorkers,
+        materials: String(payload.materials || "").trim(),
+        status: status,
+        blockerNote: String(payload.blockerNote || "").trim(),
+        createdAt: existing ? (existing.createdAt || now) : now,
+        updatedAt: now
+      };
+      if (existing) Object.assign(existing, plan);
+      else data.dailyPlans.unshift(plan);
+      return { plan: existing || plan };
+    }
+
+    if (action === "updateDailyPlanStatus") {
+      const plan = (data.dailyPlans || []).find(function (p) { return p.id === payload.id; });
+      if (!plan) throw new Error("ไม่พบแผนงาน");
+      const status = payload.status || plan.status;
+      if (["planned", "doing", "done", "delayed"].indexOf(status) < 0) throw new Error("สถานะแผนงานไม่ถูกต้อง");
+      plan.status = status;
+      if (payload.blockerNote != null) plan.blockerNote = String(payload.blockerNote);
+      plan.updatedAt = now;
+      return { plan: plan };
+    }
+
+    if (action === "deleteDailyPlan") {
+      const plan = (data.dailyPlans || []).find(function (p) { return p.id === payload.id; });
+      if (!plan) throw new Error("ไม่พบแผนงาน");
+      data.dailyPlans = data.dailyPlans.filter(function (p) { return p.id !== payload.id; });
+      return { id: payload.id };
+    }
+
+    if (action === "copyDailyPlans") {
+      const targetDate = payload.targetDate || todayIso();
+      data.dailyPlans = data.dailyPlans || [];
+      let sourceDate = payload.sourceDate || "";
+      if (!sourceDate) {
+        const prev = global.MockData.addDays(targetDate, -1);
+        if (data.dailyPlans.some(function (p) { return p.date === prev; })) sourceDate = prev;
+        else {
+          const earlier = data.dailyPlans.map(function (p) { return p.date; }).filter(function (d) { return d && d < targetDate; }).sort();
+          sourceDate = earlier.length ? earlier[earlier.length - 1] : "";
+        }
+      }
+      if (!sourceDate) throw new Error("ไม่พบแผนงานวันก่อนให้คัดลอก");
+      if (sourceDate === targetDate) throw new Error("วันที่ต้นทางและปลายทางต้องไม่ใช่วันเดียวกัน");
+      const existingKeys = {};
+      data.dailyPlans.forEach(function (p) {
+        if (p.date === targetDate) existingKeys[p.siteId + "|" + p.teamId + "|" + p.taskTitle] = true;
+      });
+      let copied = 0;
+      let skipped = 0;
+      data.dailyPlans.filter(function (p) { return p.date === sourceDate; }).forEach(function (p) {
+        const key = p.siteId + "|" + p.teamId + "|" + p.taskTitle;
+        if (existingKeys[key]) {
+          skipped += 1;
+          return;
+        }
+        existingKeys[key] = true;
+        data.dailyPlans.unshift({
+          id: nextDailyPlanId(data),
+          date: targetDate,
+          siteId: p.siteId,
+          teamId: p.teamId,
+          phase: p.phase || "",
+          shift: p.shift || "08:00–17:00",
+          taskTitle: p.taskTitle,
+          targetNote: p.targetNote || "",
+          plannedWorkers: Math.max(1, Number(p.plannedWorkers) || 1),
+          materials: p.materials || "",
+          status: "planned",
+          blockerNote: "",
+          createdAt: now,
+          updatedAt: now
+        });
+        copied += 1;
+      });
+      return { copied: copied, skipped: skipped, sourceDate: sourceDate, targetDate: targetDate };
+    }
+
     throw new Error("ไม่รู้จักคำสั่ง " + action);
   }
 
@@ -785,6 +906,14 @@
     data.advances = data.advances || [];
     data.teamLogs = data.teamLogs || [];
     data.confirmations = data.confirmations || {};
+    data.dailyPlans = (data.dailyPlans || []).map(function (p) {
+      p.date = String(p.date || "").slice(0, 10);
+      p.plannedWorkers = Number(p.plannedWorkers) || 0;
+      p.status = p.status || "planned";
+      p.shift = p.shift || "08:00–17:00";
+      p.blockerNote = p.blockerNote || "";
+      return p;
+    });
     return data;
   }
 

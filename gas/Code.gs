@@ -37,6 +37,7 @@ var SHEETS = {
   Transactions: ["id", "date", "siteId", "type", "category", "title", "counterparty", "accountId", "amount", "status", "source", "refType", "refId", "slipUrl", "slipId", "note", "createdAt", "updatedAt"],
   Categories: ["id", "name", "type", "isSystem", "active", "sortOrder", "createdAt"],
   Accounts: ["id", "name", "type", "openingBalance", "active", "createdAt"],
+  DailyPlans: ["id", "date", "siteId", "teamId", "phase", "shift", "taskTitle", "targetNote", "plannedWorkers", "materials", "status", "blockerNote", "createdAt", "updatedAt"],
   Meta: ["key", "value"]
 };
 
@@ -184,7 +185,17 @@ function seedSampleData() {
       ["ADV-03", "W-029", "wage", 2000, "เบิกล่วงหน้าค่าแรงรอบนี้", "", "", "approved", "", yesterday + "T15:40:00", yesterday + "T18:10:00"]
     ]);
     setMeta_("nextWorkerSeq", "34");
+    setMeta_("nextDailyPlanSeq", "8");
     setMeta_("confirmations", JSON.stringify({}));
+    appendRows_("DailyPlans", [
+      ["PL-001", yesterday, "S-01", "T-01", "โครงสร้าง ค.ส.ล.", "08:00–17:00", "ติดตั้งเชิงชายและไม้แปฝั่งทิศเหนือ", "ปิดงานเชิงชายให้ครบแนว", 6, "ไม้แป ตะปู บันได", "done", "", yesterday + "T07:40:00", yesterday + "T16:50:00"],
+      ["PL-002", yesterday, "S-02", "T-02", "ก่ออิฐ/ฉาบปูน", "08:00–17:00", "ฉาบผนังชั้น 2 ฝั่งลิฟต์", "ฉาบให้ได้ 80%", 5, "ปูนฉาบ เกรียง", "done", "", yesterday + "T07:45:00", yesterday + "T17:05:00"],
+      ["PL-003", today, "S-01", "T-01", "โครงสร้าง ค.ส.ล.", "08:00–17:00", "เก็บงานโครงหลังคาและเชิงชาย", "ปิดแนวเชิงชายฝั่งทิศใต้", 6, "ไม้เชิงชาย สกรู", "doing", "", today + "T07:30:00", today + "T09:10:00"],
+      ["PL-004", today, "S-01", "T-06", "ระบบไฟ/ประปา", "08:00–17:00", "เดินท่อร้อยสายไฟชั้น 1", "เดินท่อโซนห้องนอนให้ครบ", 6, "ท่อ PVC ข้อต่อ", "planned", "", today + "T07:35:00", today + "T07:35:00"],
+      ["PL-005", today, "S-02", "T-02", "ก่ออิฐ/ฉาบปูน", "08:00–17:00", "ฉาบละเอียดผนังชั้น 2", "ฉาบห้องประชุมให้เสร็จ", 5, "ปูนฉาบละเอียด", "delayed", "รอวัสดุปูนฉาบเข้าไซต์ช่วงบ่าย", today + "T07:40:00", today + "T10:20:00"],
+      ["PL-006", today, "S-04", "T-04", "", "08:00–17:00", "ขนอิฐมวลเบาและเก็บเศษวัสดุ", "ขนให้ครบ 800 ก้อน", 5, "รถเข็น ถุงมือ", "doing", "", today + "T07:50:00", today + "T08:40:00"],
+      ["PL-007", today, "S-05", "T-05", "", "08:00–17:00", "ผูกเหล็กพื้นชั้น 1 โซนกลาง", "ผูกเหล็กให้ครบก่อนเทพื้น", 5, "เหล็กเส้น ลวดผูก", "planned", "", today + "T07:55:00", today + "T07:55:00"]
+    ]);
     syncAutoTransactions_();
     SpreadsheetApp.getActiveSpreadsheet().toast("ใส่ข้อมูลตัวอย่างแล้ว", "ChangThai Workforce", 6);
     return { ok: true };
@@ -324,6 +335,10 @@ function dispatchWrite_(action, req) {
   if (action === "toggleCategoryActive") return toggleCategoryActive_(req);
   if (action === "saveAccount") return saveAccount_(req);
   if (action === "syncAutoTransactions") return syncAutoTransactions_();
+  if (action === "saveDailyPlan") return saveDailyPlan_(req);
+  if (action === "updateDailyPlanStatus") return updateDailyPlanStatus_(req);
+  if (action === "deleteDailyPlan") return deleteDailyPlan_(req);
+  if (action === "copyDailyPlans") return copyDailyPlans_(req);
   throw new Error("ไม่รู้จักคำสั่ง " + action);
 }
 
@@ -416,6 +431,7 @@ function getAllData_() {
       r.active = String(r.active) !== "false";
       return r;
     }),
+    dailyPlans: readSheetSafe_("DailyPlans").map(mapDailyPlan_),
     confirmations: parseJson_(getMeta_("confirmations"), {}),
     nextWorkerSeq: num_(getMeta_("nextWorkerSeq") || 1)
   };
@@ -773,6 +789,193 @@ function saveAccount_(req) {
   }
   appendRows_("Accounts", [[id, req.name || "", req.type || "bank", num_(req.openingBalance), req.active !== false, new Date().toISOString()]]);
   return { id: id };
+}
+
+var DAILY_PLAN_STATUSES = ["planned", "doing", "done", "delayed"];
+
+function ensureDailyPlanSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("DailyPlans") || ss.insertSheet("DailyPlans");
+  ensureHeader_(sheet, SHEETS.DailyPlans);
+}
+
+function mapDailyPlan_(r) {
+  return {
+    id: r.id,
+    date: dateOnly_(r.date),
+    siteId: r.siteId || "",
+    teamId: r.teamId || "",
+    phase: r.phase || "",
+    shift: r.shift || "08:00–17:00",
+    taskTitle: r.taskTitle || "",
+    targetNote: r.targetNote || "",
+    plannedWorkers: num_(r.plannedWorkers),
+    materials: r.materials || "",
+    status: r.status || "planned",
+    blockerNote: r.blockerNote || "",
+    createdAt: r.createdAt || "",
+    updatedAt: r.updatedAt || ""
+  };
+}
+
+function formatDailyPlanId_(seq) {
+  var s = String(seq);
+  while (s.length < 3) s = "0" + s;
+  return "PL-" + s;
+}
+
+function nextDailyPlanId_() {
+  ensureDailyPlanSheet_();
+  var used = {};
+  var max = 0;
+  readSheetSafe_("DailyPlans").forEach(function (p) {
+    var n = workerSeq_(p.id);
+    if (n > max) max = n;
+    if (p.id) used[String(p.id)] = true;
+  });
+  var seq = Math.max(max + 1, num_(getMeta_("nextDailyPlanSeq") || 1), 1);
+  var id = formatDailyPlanId_(seq);
+  while (used[id]) {
+    seq += 1;
+    id = formatDailyPlanId_(seq);
+  }
+  setMeta_("nextDailyPlanSeq", String(seq + 1));
+  return id;
+}
+
+function dailyPlanRow_(plan) {
+  return [
+    plan.id, plan.date, plan.siteId, plan.teamId, plan.phase, plan.shift, plan.taskTitle,
+    plan.targetNote, plan.plannedWorkers, plan.materials, plan.status, plan.blockerNote,
+    plan.createdAt, plan.updatedAt
+  ];
+}
+
+function findDailyPlanRow_(id) {
+  ensureDailyPlanSheet_();
+  var sheet = sheet_("DailyPlans");
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === String(id)) return { row: i + 1, values: values[i], sheet: sheet };
+  }
+  return null;
+}
+
+function normalizeDailyPlanStatus_(status) {
+  var value = String(status || "planned");
+  if (DAILY_PLAN_STATUSES.indexOf(value) < 0) throw new Error("สถานะแผนงานไม่ถูกต้อง");
+  return value;
+}
+
+function saveDailyPlan_(req) {
+  ensureDailyPlanSheet_();
+  var date = dateOnly_(req.date || today_());
+  var siteId = String(req.siteId || "").trim();
+  var teamId = String(req.teamId || "").trim();
+  var taskTitle = String(req.taskTitle || "").trim();
+  var plannedWorkers = num_(req.plannedWorkers);
+  if (!date) throw new Error("กรุณาเลือกวันที่");
+  if (!siteId) throw new Error("กรุณาเลือกไซต์งาน");
+  if (!teamId) throw new Error("กรุณาเลือกทีม");
+  if (!taskTitle) throw new Error("กรุณาใส่งานที่จะทำวันนี้");
+  if (!(plannedWorkers >= 1)) throw new Error("จำนวนคนตามแผนต้องไม่น้อยกว่า 1");
+  var now = new Date().toISOString();
+  var status = normalizeDailyPlanStatus_(req.status || "planned");
+  var existing = req.id ? findDailyPlanRow_(req.id) : null;
+  var plan = {
+    id: existing ? String(existing.values[0]) : nextDailyPlanId_(),
+    date: date,
+    siteId: siteId,
+    teamId: teamId,
+    phase: String(req.phase || "").trim(),
+    shift: String(req.shift || "08:00–17:00").trim() || "08:00–17:00",
+    taskTitle: taskTitle,
+    targetNote: String(req.targetNote || "").trim(),
+    plannedWorkers: plannedWorkers,
+    materials: String(req.materials || "").trim(),
+    status: status,
+    blockerNote: String(req.blockerNote || "").trim(),
+    createdAt: existing ? (existing.values[12] || now) : now,
+    updatedAt: now
+  };
+  if (existing) existing.sheet.getRange(existing.row, 1, 1, 14).setValues([dailyPlanRow_(plan)]);
+  else appendRows_("DailyPlans", [dailyPlanRow_(plan)]);
+  return { plan: plan };
+}
+
+function updateDailyPlanStatus_(req) {
+  var found = findDailyPlanRow_(req.id);
+  if (!found) throw new Error("ไม่พบแผนงาน");
+  var status = normalizeDailyPlanStatus_(req.status);
+  var blocker = req.blockerNote != null ? String(req.blockerNote) : String(found.values[11] || "");
+  found.sheet.getRange(found.row, 11).setValue(status);
+  found.sheet.getRange(found.row, 12).setValue(blocker);
+  found.sheet.getRange(found.row, 14).setValue(new Date().toISOString());
+  return { id: req.id, status: status, blockerNote: blocker };
+}
+
+function deleteDailyPlan_(req) {
+  var found = findDailyPlanRow_(req.id);
+  if (!found) throw new Error("ไม่พบแผนงาน");
+  found.sheet.deleteRow(found.row);
+  return { id: req.id };
+}
+
+function copyDailyPlans_(req) {
+  ensureDailyPlanSheet_();
+  var targetDate = dateOnly_(req.targetDate || today_());
+  if (!targetDate) throw new Error("กรุณาเลือกวันที่ปลายทาง");
+  var plans = readSheetSafe_("DailyPlans").map(mapDailyPlan_);
+  var sourceDate = dateOnly_(req.sourceDate || "");
+  if (!sourceDate) {
+    var prev = addDays_(targetDate, -1);
+    var hasPrev = plans.some(function (p) { return p.date === prev; });
+    if (hasPrev) sourceDate = prev;
+    else {
+      var earlier = {};
+      plans.forEach(function (p) {
+        if (p.date && p.date < targetDate) earlier[p.date] = true;
+      });
+      var keys = Object.keys(earlier).sort();
+      sourceDate = keys.length ? keys[keys.length - 1] : "";
+    }
+  }
+  if (!sourceDate) throw new Error("ไม่พบแผนงานวันก่อนให้คัดลอก");
+  if (sourceDate === targetDate) throw new Error("วันที่ต้นทางและปลายทางต้องไม่ใช่วันเดียวกัน");
+  var existingKeys = {};
+  plans.forEach(function (p) {
+    if (p.date === targetDate) existingKeys[p.siteId + "|" + p.teamId + "|" + p.taskTitle] = true;
+  });
+  var copied = 0;
+  var skipped = 0;
+  var now = new Date().toISOString();
+  plans.filter(function (p) { return p.date === sourceDate; }).forEach(function (p) {
+    var key = p.siteId + "|" + p.teamId + "|" + p.taskTitle;
+    if (existingKeys[key]) {
+      skipped += 1;
+      return;
+    }
+    existingKeys[key] = true;
+    var plan = {
+      id: nextDailyPlanId_(),
+      date: targetDate,
+      siteId: p.siteId,
+      teamId: p.teamId,
+      phase: p.phase,
+      shift: p.shift || "08:00–17:00",
+      taskTitle: p.taskTitle,
+      targetNote: p.targetNote,
+      plannedWorkers: Math.max(1, num_(p.plannedWorkers) || 1),
+      materials: p.materials,
+      status: "planned",
+      blockerNote: "",
+      createdAt: now,
+      updatedAt: now
+    };
+    appendRows_("DailyPlans", [dailyPlanRow_(plan)]);
+    copied += 1;
+  });
+  return { copied: copied, skipped: skipped, sourceDate: sourceDate, targetDate: targetDate };
 }
 
 function syncAutoTransactions_() {

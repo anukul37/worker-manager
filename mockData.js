@@ -483,6 +483,7 @@
     ];
 
     const finance = createFinanceSeed_(today, yesterday, sites, teams, workers, attendance, advances, milestones, variations, contracts);
+    const dailyPlans = createDailyPlanSeed_(today);
 
     return {
       version: 2,
@@ -500,9 +501,51 @@
       transactions: finance.transactions,
       categories: finance.categories,
       accounts: finance.accounts,
+      dailyPlans: dailyPlans,
       nextWorkerSeq: seq,
       seededAt: new Date().toISOString()
     };
+  }
+
+  function createDailyPlanSeed_(today) {
+    const now = new Date().toISOString();
+    function plan(id, offset, siteId, teamId, phase, taskTitle, targetNote, plannedWorkers, materials, status, blockerNote) {
+      const date = addDays(today, offset);
+      return {
+        id: id,
+        date: date,
+        siteId: siteId,
+        teamId: teamId,
+        phase: phase,
+        shift: "08:00–17:00",
+        taskTitle: taskTitle,
+        targetNote: targetNote,
+        plannedWorkers: plannedWorkers,
+        materials: materials,
+        status: status,
+        blockerNote: blockerNote || "",
+        createdAt: date + "T07:30:00",
+        updatedAt: now
+      };
+    }
+    return [
+      plan("PL-001", -2, "S-01", "T-01", "โครงสร้าง ค.ส.ล.", "ตั้งนั่งร้านฝั่งทิศตะวันออก", "ตั้งนั่งร้านให้ครบ 2 ช่วงเสา", 6, "นั่งร้าน ข้อต่อ นั่งร้าน", "done", ""),
+      plan("PL-002", -2, "S-03", "T-03", "ก่ออิฐ/ฉาบปูน", "ก่ออิฐผนังโซน A", "ก่อผนังโซน A ให้ได้แนวระดับ", 6, "อิฐมวลเบา ปูนก่อ", "done", ""),
+      plan("PL-003", -1, "S-01", "T-01", "โครงสร้าง ค.ส.ล.", "ติดตั้งเชิงชายและไม้แปฝั่งทิศเหนือ", "ปิดงานเชิงชายให้ครบแนว", 6, "ไม้แป ตะปู บันได", "done", ""),
+      plan("PL-004", -1, "S-02", "T-02", "ก่ออิฐ/ฉาบปูน", "ฉาบผนังชั้น 2 ฝั่งลิฟต์", "ฉาบให้ได้ 80%", 5, "ปูนฉาบ เกรียง", "done", ""),
+      plan("PL-005", -1, "S-04", "T-04", "", "ขนอิฐมวลเบาและเก็บเศษวัสดุ", "ขนอิฐ 1,200 ก้อน", 5, "รถเข็น ถุงมือ", "done", ""),
+      plan("PL-006", 0, "S-01", "T-01", "โครงสร้าง ค.ส.ล.", "เก็บงานโครงหลังคาและเชิงชาย", "ปิดแนวเชิงชายฝั่งทิศใต้", 6, "ไม้เชิงชาย สกรู", "doing", ""),
+      plan("PL-007", 0, "S-01", "T-06", "ระบบไฟ/ประปา", "เดินท่อร้อยสายไฟชั้น 1", "เดินท่อโซนห้องนอนให้ครบ", 6, "ท่อ PVC ข้อต่อ", "planned", ""),
+      plan("PL-008", 0, "S-02", "T-02", "ก่ออิฐ/ฉาบปูน", "ฉาบละเอียดผนังชั้น 2", "ฉาบห้องประชุมให้เสร็จ", 5, "ปูนฉาบละเอียด", "delayed", "รอวัสดุปูนฉาบเข้าไซต์ช่วงบ่าย"),
+      plan("PL-009", 0, "S-03", "T-03", "ก่ออิฐ/ฉาบปูน", "ก่ออิฐผนังโซน B", "ก่อผนังโซน B ให้ได้ดิ่ง", 6, "อิฐมวลเบา ปูนก่อ", "doing", ""),
+      plan("PL-010", 0, "S-04", "T-04", "", "ขนอิฐมวลเบาและเก็บเศษวัสดุ", "ขนให้ครบ 800 ก้อน", 5, "รถเข็น ถุงมือ", "doing", ""),
+      plan("PL-011", 0, "S-05", "T-05", "", "ผูกเหล็กพื้นชั้น 1 โซนกลาง", "ผูกเหล็กให้ครบก่อนเทพื้น", 5, "เหล็กเส้น ลวดผูก", "planned", ""),
+      plan("PL-012", 1, "S-01", "T-01", "กระเบื้อง/สถาปัตย์", "เตรียมผิวพื้นชั้น 1 ก่อนปูกระเบื้อง", "ปรับระดับพื้นห้องนั่งเล่น", 6, "ปูนทราย ไม้บรรทัดระดับ", "planned", ""),
+      plan("PL-013", 1, "S-02", "T-02", "กระเบื้อง/สถาปัตย์", "ติดตั้งฝ้าเพดานชั้น 2", "ติดตั้งโครงฝ้าห้องประชุม", 5, "โครงคร่าว แผ่นฝ้า", "planned", ""),
+      plan("PL-014", 1, "S-05", "T-05", "", "เทพื้นชั้น 1 โซนกลาง", "เทพื้นให้ได้ระดับตามแบบ", 5, "คอนกรีตผสมเสร็จ เครื่องจี้", "planned", ""),
+      plan("PL-015", 2, "S-01", "T-06", "ระบบไฟ/ประปา", "เดินท่อประปาห้องน้ำชั้น 1", "เดินท่อน้ำดีและน้ำทิ้งให้ครบ", 6, "ท่อ PVC กาวท่อ", "planned", ""),
+      plan("PL-016", 2, "S-03", "T-03", "กระเบื้อง/สถาปัตย์", "ฉาบเก็บงานผนังโซน A", "เก็บมุมและรอยต่อผนัง", 6, "ปูนฉาบ เกรียง", "planned", "")
+    ];
   }
 
   function defaultCategories() {
