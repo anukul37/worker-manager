@@ -1,0 +1,510 @@
+/**
+ * ข้อมูลตัวอย่างภาษาไทยสำหรับโหมดทดลอง
+ * สร้างไซต์ ทีม คนงาน 128 คน การเข้างาน งานเหมา และรายการเบิก
+ */
+(function (global) {
+  const FIRST = [
+    "สมชาย", "สมหญิง", "วิชัย", "ประเสริฐ", "มานะ", "สุดา", "อนุชา", "กมล",
+    "นภา", "ธนา", "ปิยะ", "วราภรณ์", "ศักดิ์ชัย", "อรุณี", "บุญมี", "จินตนา",
+    "ไพโรจน์", "มาลี", "สุรชัย", "รัตนา", "เอกชัย", "พรทิพย์", "ชัยวัฒน์", "นงลักษณ์",
+    "ธีระ", "วันเพ็ญ", "อำนาจ", "สุภาพร", "เกรียงไกร", "พิมพ์ใจ", "ณรงค์", "ศิริพร",
+    "ประยุทธ", "กาญจนา", "สมศักดิ์", "อารีย์", "วิรัตน์", "ดวงใจ", "ชาญชัย", "เบญจวรรณ"
+  ];
+  const LAST = [
+    "ใจดี", "รักงาน", "มั่นคง", "แสงทอง", "บุญมา", "ศรีสุข", "วงศ์ใหญ่", "ทองดี",
+    "พูนผล", "ชูเกียรติ", "สายชล", "อินทร์แก้ว", "คำมูล", "เพชรรัตน์", "สุขสวัสดิ์", "นาคทอง",
+    "จันทร์เพ็ญ", "บุญเรือง", "ศิริวัฒน์", "แก้วมณี", "พงษ์ไพร", "รุ่งเรือง", "ทิพย์มณี", "สายทอง"
+  ];
+  const ROLES_DAILY = ["กรรมกร", "ผู้ช่วยช่าง", "ช่างไม้", "ช่างปูน", "ช่างเหล็ก", "ช่างสี"];
+  const ROLES_BUILD = ["ช่างไม้", "ช่างปูน", "ช่างเหล็ก", "ช่างก่ออิฐ", "ช่างฉาบ", "ผู้ช่วยช่าง"];
+  const ROLES_MEP = ["ช่างไฟ", "ช่างประปา", "ผู้ช่วยช่างไฟ", "ช่างแอร์"];
+  const ROLES_LUMP = ["หัวหน้าทีมเหมา", "ช่างโครงสร้าง", "ช่างไม้แบบ", "กรรมกรเหมา"];
+
+  function pad(n, w) {
+    return String(n).padStart(w, "0");
+  }
+
+  function isoDate(d) {
+    const x = d instanceof Date ? d : new Date(d);
+    const y = x.getFullYear();
+    const m = pad(x.getMonth() + 1, 2);
+    const day = pad(x.getDate(), 2);
+    return y + "-" + m + "-" + day;
+  }
+
+  function addDays(iso, n) {
+    const d = new Date(iso + "T12:00:00");
+    d.setDate(d.getDate() + n);
+    return isoDate(d);
+  }
+
+  function placeholderPhoto(label, hue) {
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">' +
+      '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0" stop-color="hsl(' + hue + ',42%,28%)"/>' +
+      '<stop offset="1" stop-color="hsl(' + (hue + 28) + ',48%,42%)"/>' +
+      "</linearGradient></defs>" +
+      '<rect width="960" height="640" fill="url(#g)"/>' +
+      '<rect x="48" y="48" width="864" height="544" rx="24" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="3"/>' +
+      '<text x="480" y="300" text-anchor="middle" fill="#fff" font-size="42" font-family="sans-serif">' +
+      label +
+      "</text>" +
+      '<text x="480" y="356" text-anchor="middle" fill="rgba(255,255,255,.78)" font-size="22" font-family="sans-serif">ภาพหน้างานตัวอย่าง</text>' +
+      "</svg>";
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
+  function wageOf(rate, status, ot) {
+    const base = status === "present" ? rate : status === "half" ? rate / 2 : 0;
+    const otPay = (Number(ot) || 0) * (rate / 8) * 1.5;
+    return Math.round(base + (status === "absent" ? 0 : otPay));
+  }
+
+  function createSeed() {
+    const today = isoDate(new Date());
+    const yesterday = addDays(today, -1);
+    const monthStart = today.slice(0, 8) + "01";
+
+    const sites = [
+      {
+        id: "S-01",
+        name: "บ้านพักอาศัย บางนา",
+        location: "บางนา กรุงเทพฯ",
+        type: "construction",
+        foreman: "สมชาย ใจดี",
+        budget: 4800000,
+        headcount: 44,
+        dueDate: addDays(today, 86),
+        progress: 62,
+        phases: [
+          { name: "งานดิน/ฐานราก", progress: 100 },
+          { name: "โครงสร้าง ค.ส.ล.", progress: 92 },
+          { name: "ก่ออิฐ/ฉาบปูน", progress: 68 },
+          { name: "กระเบื้อง/สถาปัตย์", progress: 34 },
+          { name: "ระบบไฟ/ประปา", progress: 41 }
+        ]
+      },
+      {
+        id: "S-02",
+        name: "รีโนเวทอาคาร ลาดพร้าว",
+        location: "ลาดพร้าว กรุงเทพฯ",
+        type: "construction",
+        foreman: "วิชัย มั่นคง",
+        budget: 2200000,
+        headcount: 20,
+        dueDate: addDays(today, 54),
+        progress: 48,
+        phases: [
+          { name: "งานดิน/ฐานราก", progress: 100 },
+          { name: "โครงสร้าง ค.ส.ล.", progress: 70 },
+          { name: "ก่ออิฐ/ฉาบปูน", progress: 45 },
+          { name: "กระเบื้อง/สถาปัตย์", progress: 18 },
+          { name: "ระบบไฟ/ประปา", progress: 22 }
+        ]
+      },
+      {
+        id: "S-03",
+        name: "โกดังสินค้า สมุทรปราการ",
+        location: "บางพลี สมุทรปราการ",
+        type: "construction",
+        foreman: "ประเสริฐ แสงทอง",
+        budget: 6500000,
+        headcount: 24,
+        dueDate: addDays(today, 120),
+        progress: 37,
+        phases: [
+          { name: "งานดิน/ฐานราก", progress: 100 },
+          { name: "โครงสร้าง ค.ส.ล.", progress: 58 },
+          { name: "ก่ออิฐ/ฉาบปูน", progress: 20 },
+          { name: "กระเบื้อง/สถาปัตย์", progress: 4 },
+          { name: "ระบบไฟ/ประปา", progress: 12 }
+        ]
+      },
+      {
+        id: "S-04",
+        name: "งานรายวัน โครงการบางนา",
+        location: "บางนา กรุงเทพฯ",
+        type: "daily",
+        foreman: "มานะ บุญมา",
+        budget: 960000,
+        headcount: 22,
+        dueDate: addDays(today, 40),
+        progress: 55,
+        phases: []
+      },
+      {
+        id: "S-05",
+        name: "งานเหมาโครงสร้าง ลาดพร้าว",
+        location: "ลาดพร้าว กรุงเทพฯ",
+        type: "contract",
+        foreman: "อนุชา ศรีสุข",
+        budget: 1850000,
+        headcount: 18,
+        dueDate: addDays(today, 33),
+        progress: 66,
+        phases: []
+      }
+    ];
+
+    const teams = [
+      { id: "T-01", name: "ทีมช่างไม้ บางนา", siteId: "S-01", workType: "construction", foreman: "สมชาย ใจดี", headcount: 22 },
+      { id: "T-02", name: "ทีมโครงสร้าง ลาดพร้าว", siteId: "S-02", workType: "construction", foreman: "วิชัย มั่นคง", headcount: 20 },
+      { id: "T-03", name: "ทีมก่อสร้าง โกดัง", siteId: "S-03", workType: "construction", foreman: "ประเสริฐ แสงทอง", headcount: 24 },
+      { id: "T-04", name: "ทีมรายวัน บางนา", siteId: "S-04", workType: "daily", foreman: "มานะ บุญมา", headcount: 22 },
+      { id: "T-05", name: "ทีมเหมาโครงสร้าง", siteId: "S-05", workType: "contract", foreman: "อนุชา ศรีสุข", headcount: 18 },
+      { id: "T-06", name: "ทีมระบบไฟ/ประปา", siteId: "S-01", workType: "construction", foreman: "ธนา พูนผล", headcount: 22 }
+    ];
+
+    const featured = {
+      "T-01": [
+        ["สมชาย ใจดี", "โฟร์แมนช่างไม้", 750],
+        ["วิชัย รักงาน", "ช่างไม้", 620],
+        ["ประเสริฐ มั่นคง", "ช่างไม้", 600],
+        ["สุดา แสงทอง", "ผู้ช่วยช่าง", 420],
+        ["มานะ บุญมา", "ช่างไม้", 580],
+        ["กมล ศรีสุข", "กรรมกร", 400]
+      ],
+      "T-02": [
+        ["อนุชา วงศ์ใหญ่", "โฟร์แมนโครงสร้าง", 780],
+        ["นภา ทองดี", "ช่างเหล็ก", 640],
+        ["ปิยะ พูนผล", "ช่างปูน", 600],
+        ["วราภรณ์ ชูเกียรติ", "ผู้ช่วยช่าง", 430],
+        ["ศักดิ์ชัย สายชล", "ช่างเหล็ก", 630]
+      ],
+      "T-03": [
+        ["อรุณี อินทร์แก้ว", "โฟร์แมนก่อสร้าง", 760],
+        ["บุญมี คำมูล", "ช่างก่ออิฐ", 560],
+        ["จินตนา เพชรรัตน์", "ช่างฉาบ", 540],
+        ["ไพโรจน์ สุขสวัสดิ์", "ช่างปูน", 590],
+        ["มาลี นาคทอง", "กรรมกร", 400],
+        ["สุรชัย จันทร์เพ็ญ", "ช่างก่ออิฐ", 550]
+      ],
+      "T-04": [
+        ["รัตนา บุญเรือง", "โฟร์แมนรายวัน", 700],
+        ["เอกชัย ศิริวัฒน์", "กรรมกร", 400],
+        ["พรทิพย์ แก้วมณี", "ผู้ช่วยช่าง", 420],
+        ["ชัยวัฒน์ พงษ์ไพร", "ช่างสี", 520],
+        ["นงลักษณ์ รุ่งเรือง", "กรรมกร", 400]
+      ],
+      "T-05": [
+        ["ธีระ ทิพย์มณี", "หัวหน้าทีมเหมา", 0],
+        ["วันเพ็ญ สายทอง", "ช่างโครงสร้าง", 0],
+        ["อำนาจ ใจดี", "ช่างไม้แบบ", 0],
+        ["สุภาพร รักงาน", "กรรมกรเหมา", 0],
+        ["เกรียงไกร มั่นคง", "ช่างโครงสร้าง", 0]
+      ],
+      "T-06": [
+        ["พิมพ์ใจ แสงทอง", "โฟร์แมนระบบ", 740],
+        ["ณรงค์ บุญมา", "ช่างไฟ", 650],
+        ["ศิริพร ศรีสุข", "ช่างประปา", 620],
+        ["ประยุทธ วงศ์ใหญ่", "ผู้ช่วยช่างไฟ", 450],
+        ["กาญจนา ทองดี", "ช่างแอร์", 600],
+        ["สมศักดิ์ พูนผล", "ช่างไฟ", 640]
+      ]
+    };
+
+    const workers = [];
+    let seq = 1;
+    teams.forEach(function (team) {
+      const roles =
+        team.workType === "daily" ? ROLES_DAILY :
+        team.id === "T-06" ? ROLES_MEP :
+        team.workType === "contract" ? ROLES_LUMP : ROLES_BUILD;
+      const named = featured[team.id] || [];
+      named.forEach(function (row) {
+        workers.push({
+          id: "W-" + pad(seq, 3),
+          code: "W-" + pad(seq, 3),
+          name: row[0],
+          role: row[1],
+          teamId: team.id,
+          dailyRate: row[2],
+          phone: "08" + pad(10000000 + seq * 137, 8).slice(0, 8),
+          active: true
+        });
+        seq += 1;
+      });
+      while (workers.filter(function (w) { return w.teamId === team.id; }).length < team.headcount) {
+        const i = seq;
+        const name = FIRST[i % FIRST.length] + " " + LAST[(i * 3) % LAST.length];
+        const role = roles[i % roles.length];
+        const rate = team.workType === "contract" ? 0 : 400 + ((i * 17) % 9) * 25;
+        workers.push({
+          id: "W-" + pad(seq, 3),
+          code: "W-" + pad(seq, 3),
+          name: name,
+          role: role,
+          teamId: team.id,
+          dailyRate: rate,
+          phone: "",
+          active: true
+        });
+        seq += 1;
+      }
+    });
+
+    const attendance = [];
+    const statusesCycle = ["present", "present", "present", "present", "half", "present", "absent", "present"];
+    workers.forEach(function (w, idx) {
+      [yesterday, today].forEach(function (date, di) {
+        let status = statusesCycle[(idx + di) % statusesCycle.length];
+        if (di === 1 && idx % 11 === 0) status = "absent";
+        if (di === 1 && idx % 13 === 0) status = "half";
+        const ot = status === "absent" ? 0 : (idx + di) % 9 === 0 ? 2 : (idx + di) % 7 === 0 ? 1 : 0;
+        attendance.push({
+          id: "A-" + date + "-" + w.id,
+          date: date,
+          workerId: w.id,
+          teamId: w.teamId,
+          status: status,
+          otHours: ot,
+          wage: wageOf(w.dailyRate, status, ot)
+        });
+      });
+    });
+
+    // Fill a few earlier days this month so credit-limit banners have earned wages.
+    for (let d = 2; d <= 6; d++) {
+      const date = addDays(today, -d);
+      if (date < monthStart) continue;
+      workers.forEach(function (w, idx) {
+        const status = idx % 10 === 0 ? "half" : "present";
+        attendance.push({
+          id: "A-" + date + "-" + w.id,
+          date: date,
+          workerId: w.id,
+          teamId: w.teamId,
+          status: status,
+          otHours: 0,
+          wage: wageOf(w.dailyRate, status, 0)
+        });
+      });
+    }
+
+    const contracts = [
+      {
+        id: "C-01",
+        siteId: "S-05",
+        title: "เหมาโครงสร้างอาคาร ลาดพร้าว",
+        teamId: "T-05",
+        totalValue: 1850000,
+        retentionPct: 5,
+        paidAmount: 740000,
+        dueDate: addDays(today, 33),
+        progress: 66,
+        status: "active"
+      },
+      {
+        id: "C-02",
+        siteId: "S-02",
+        title: "เหมางานฉาบและฝ้า ชั้น 2-3",
+        teamId: "T-02",
+        totalValue: 420000,
+        retentionPct: 5,
+        paidAmount: 126000,
+        dueDate: addDays(today, 21),
+        progress: 40,
+        status: "active"
+      },
+      {
+        id: "C-03",
+        siteId: "S-03",
+        title: "เหมาเทพื้นโกดังโซน B",
+        teamId: "T-03",
+        totalValue: 980000,
+        retentionPct: 5,
+        paidAmount: 0,
+        dueDate: addDays(today, 45),
+        progress: 18,
+        status: "active"
+      }
+    ];
+
+    const milestones = [
+      { id: "M-01", contractId: "C-01", name: "งวด 1 งานฐานรากและเสา", amount: 555000, dueDate: addDays(today, -20), status: "paid", paidAt: addDays(today, -18) },
+      { id: "M-02", contractId: "C-01", name: "งวด 2 คานและพื้นชั้น 1", amount: 647500, dueDate: addDays(today, 8), status: "pending", paidAt: "" },
+      { id: "M-03", contractId: "C-01", name: "งวด 3 ส่งมอบโครงสร้าง", amount: 555000, dueDate: addDays(today, 33), status: "pending", paidAt: "" },
+      { id: "M-04", contractId: "C-02", name: "งวด 1 เตรียมผิวและฉาบหยาบ", amount: 126000, dueDate: addDays(today, -6), status: "paid", paidAt: addDays(today, -5) },
+      { id: "M-05", contractId: "C-02", name: "งวด 2 ฉาบละเอียดและฝ้า", amount: 168000, dueDate: addDays(today, 10), status: "pending", paidAt: "" },
+      { id: "M-06", contractId: "C-02", name: "งวด 3 ส่งมอบงาน", amount: 105000, dueDate: addDays(today, 21), status: "pending", paidAt: "" },
+      { id: "M-07", contractId: "C-03", name: "งวด 1 เตรียมพื้นที่และแบบ", amount: 294000, dueDate: addDays(today, 12), status: "pending", paidAt: "" },
+      { id: "M-08", contractId: "C-03", name: "งวด 2 เทพื้นโซน B", amount: 392000, dueDate: addDays(today, 30), status: "pending", paidAt: "" },
+      { id: "M-09", contractId: "C-03", name: "งวด 3 ส่งมอบพื้น", amount: 245000, dueDate: addDays(today, 45), status: "pending", paidAt: "" }
+    ];
+
+    const variations = [
+      { id: "V-01", contractId: "C-01", type: "add", title: "เพิ่มคานคอดินโซนหลังบ้าน", amount: 48000, date: addDays(today, -9), note: "เจ้าของงานขอเพิ่มตามแบบปรับปรุง" },
+      { id: "V-02", contractId: "C-01", type: "fix", title: "แก้ไขระดับพื้นโรงจอดรถ", amount: 12500, date: addDays(today, -3), note: "ปรับระดับให้ตรงแบบสถาปัตย์" },
+      { id: "V-03", contractId: "C-02", type: "reduce", title: "ลดงานฝ้าโถงทางเดิน", amount: 18000, date: addDays(today, -2), note: "เปลี่ยนเป็นฝ้าเปลือยตามที่ลูกค้าเลือก" }
+    ];
+
+    const progressLogs = [
+      {
+        id: "P-01",
+        siteId: "S-01",
+        teamId: "T-01",
+        contractId: "",
+        date: yesterday,
+        percent: 62,
+        note: "ติดตั้งโครงหลังคาฝั่งทิศเหนือเสร็จ เริ่มงานเชิงชาย",
+        photos: [placeholderPhoto("บางนา · โครงหลังคา", 28), placeholderPhoto("บางนา · เชิงชาย", 36)],
+        createdAt: yesterday + "T16:40:00"
+      },
+      {
+        id: "P-02",
+        siteId: "S-02",
+        teamId: "T-02",
+        contractId: "C-02",
+        date: yesterday,
+        percent: 48,
+        note: "ฉาบผนังชั้น 2 ฝั่งลิฟต์แล้ว 70%",
+        photos: [placeholderPhoto("ลาดพร้าว · ฉาบผนัง", 210)],
+        createdAt: yesterday + "T17:05:00"
+      },
+      {
+        id: "P-03",
+        siteId: "S-03",
+        teamId: "T-03",
+        contractId: "C-03",
+        date: today,
+        percent: 37,
+        note: "เข้าแบบเสาโซน B ครบ 12 ต้น รอเทคอนกรีตพรุ่งนี้",
+        photos: [placeholderPhoto("สมุทรปราการ · เสาโซน B", 160)],
+        createdAt: today + "T11:20:00"
+      },
+      {
+        id: "P-04",
+        siteId: "S-05",
+        teamId: "T-05",
+        contractId: "C-01",
+        date: today,
+        percent: 66,
+        note: "ผูกเหล็กพื้นชั้น 1 โซนกลาง เหลือเก็บงานขอบคาน",
+        photos: [placeholderPhoto("งานเหมา · เหล็กพื้น", 42)],
+        createdAt: today + "T14:10:00"
+      }
+    ];
+
+    const dailyWorker = workers.find(function (w) { return w.teamId === "T-04"; });
+    const woodWorker = workers.find(function (w) { return w.name === "วิชัย รักงาน"; });
+    const mepWorker = workers.find(function (w) { return w.name === "ณรงค์ บุญมา"; });
+    const lumpWorker = workers.find(function (w) { return w.teamId === "T-05" && w.role !== "หัวหน้าทีมเหมา"; });
+    const helper = workers.find(function (w) { return w.name === "สุดา แสงทอง"; });
+
+    const advances = [
+      {
+        id: "ADV-01",
+        workerId: woodWorker.id,
+        type: "wage",
+        amount: 1000,
+        note: "เบิกค่าเดินทางกลับบ้านต่างจังหวัด",
+        slipPhoto: placeholderPhoto("สลิปโอน 1,000 บาท", 150),
+        status: "pending",
+        overrideNote: "",
+        createdAt: today + "T08:15:00",
+        updatedAt: today + "T08:15:00"
+      },
+      {
+        id: "ADV-02",
+        workerId: dailyWorker.id,
+        type: "emergency",
+        amount: 500,
+        note: "ค่ายาลูก",
+        slipPhoto: "",
+        status: "pending",
+        overrideNote: "",
+        createdAt: today + "T09:02:00",
+        updatedAt: today + "T09:02:00"
+      },
+      {
+        id: "ADV-03",
+        workerId: mepWorker.id,
+        type: "wage",
+        amount: 2000,
+        note: "เบิกล่วงหน้าค่าแรงรอบนี้",
+        slipPhoto: placeholderPhoto("สลิปโอน 2,000 บาท", 190),
+        status: "approved",
+        overrideNote: "",
+        createdAt: yesterday + "T15:40:00",
+        updatedAt: yesterday + "T18:10:00"
+      },
+      {
+        id: "ADV-04",
+        workerId: lumpWorker.id,
+        type: "contract",
+        amount: 1500,
+        note: "เบิกงวดงานเหมาระหว่างรอตรวจรับ",
+        slipPhoto: "",
+        status: "deducted",
+        overrideNote: "",
+        createdAt: addDays(today, -8) + "T10:00:00",
+        updatedAt: addDays(today, -4) + "T10:00:00"
+      },
+      {
+        id: "ADV-05",
+        workerId: helper.id,
+        type: "wage",
+        amount: 3000,
+        note: "ขอเบิกเกินยอดสะสม",
+        slipPhoto: "",
+        status: "rejected",
+        overrideNote: "",
+        createdAt: addDays(today, -2) + "T11:30:00",
+        updatedAt: addDays(today, -2) + "T16:00:00"
+      },
+      {
+        id: "ADV-06",
+        workerId: workers.find(function (w) { return w.name === "บุญมี คำมูล"; }).id,
+        type: "wage",
+        amount: 800,
+        note: "ค่าเทอมลูก",
+        slipPhoto: "",
+        status: "pending",
+        overrideNote: "",
+        createdAt: today + "T10:44:00",
+        updatedAt: today + "T10:44:00"
+      }
+    ];
+
+    const confirmations = {};
+    confirmations[yesterday + "|T-01"] = true;
+    confirmations[yesterday + "|T-04"] = true;
+
+    const teamLogs = [
+      {
+        id: "TL-01",
+        date: yesterday,
+        teamId: "T-04",
+        output: "ขนอิฐมวลเบา 1,200 ก้อน และเก็บเศษวัสดุโซนจอดรถ",
+        photos: [placeholderPhoto("ทีมรายวัน · ขนอิฐ", 18)],
+        createdAt: yesterday + "T17:30:00"
+      }
+    ];
+
+    return {
+      version: 1,
+      sites: sites,
+      teams: teams,
+      workers: workers,
+      attendance: attendance,
+      contracts: contracts,
+      milestones: milestones,
+      variations: variations,
+      progressLogs: progressLogs,
+      advances: advances,
+      confirmations: confirmations,
+      teamLogs: teamLogs,
+      nextWorkerSeq: seq,
+      seededAt: new Date().toISOString()
+    };
+  }
+
+  global.MockData = {
+    createSeed: createSeed,
+    isoDate: isoDate,
+    addDays: addDays,
+    wageOf: wageOf,
+    placeholderPhoto: placeholderPhoto
+  };
+})(window);
