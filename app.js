@@ -102,7 +102,8 @@
     charts: [],
     syncing: false,
     saving: false,
-    preserveScroll: false
+    preserveScroll: false,
+    syncStatus: null
   };
 
   const $ = function (id) { return document.getElementById(id); };
@@ -202,20 +203,37 @@
     renderNav();
   }
 
+  function queuedToast(result, fallback) {
+    if (result && result.queued) {
+      const n = Number(result.pending) || 0;
+      if (n > 1) return "✓ บันทึกแล้ว (รอส่ง " + n + " รายการ)";
+      return "✓ บันทึกแล้วในเครื่อง (กำลังส่ง...)";
+    }
+    return fallback || "บันทึกสำเร็จ ✓";
+  }
+
+  function userIsTyping() {
+    const el = document.activeElement;
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  }
+
   async function runSave(button, work, successText, after) {
     const btn = typeof button === "string" ? $(button) : button;
     const original = btn ? btn.textContent : "";
     const btnId = btn && btn.id;
     const row = btn ? (btn.closest("tr") || btn.closest(".card") || btn.closest(".advance-card")) : null;
-    if (btn) {
+    const live = API.isLive();
+    if (btn && !live) {
       btn.disabled = true;
       btn.classList.add("is-saving");
       btn.textContent = "กำลังบันทึก...";
     }
-    setSaving(true);
+    if (!live) setSaving(true);
     try {
       const result = await work();
-      toast(successText || "บันทึกสำเร็จ ✓");
+      toast(queuedToast(result, successText || "บันทึกสำเร็จ ✓"));
       if (typeof after === "function") after(result);
       else if (result && result.data) {
         state.data = result.data;
@@ -234,44 +252,25 @@
       }
       throw err;
     } finally {
-      setSaving(false);
+      if (!live) setSaving(false);
     }
   }
 
   async function runOptimistic(button, applyLocal, work, successText) {
     if (!API.isLive()) return runSave(button, work, successText.indexOf("บันทึกสำเร็จ") >= 0 ? successText : "บันทึกสำเร็จ ✓");
-    const previous = snapshotData();
-    const btn = typeof button === "string" ? $(button) : button;
-    const original = btn ? btn.textContent : "";
-    if (btn) {
-      btn.disabled = true;
-      btn.classList.add("is-saving");
-      btn.textContent = "กำลังบันทึก...";
-    }
     try {
       applyLocal();
-      setSaving(true);
       state.preserveScroll = true;
       render();
       const result = await work();
       if (result && result.data) state.data = result.data;
-      toast(successText || "✓ บันทึกแล้ว");
+      toast(queuedToast(result, successText || "✓ บันทึกแล้ว"));
       state.preserveScroll = true;
       render();
       return result;
     } catch (err) {
-      state.data = previous;
-      state.preserveScroll = true;
-      render();
       toast("บันทึกไม่สำเร็จ: " + (err && err.message ? err.message : String(err)), true, true);
-      if (btn && document.body.contains(btn)) {
-        btn.disabled = false;
-        btn.classList.remove("is-saving");
-        btn.textContent = original;
-      }
       throw err;
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -421,19 +420,33 @@
     $("pageSub").textContent = current.sub;
     const live = API.isLive();
     const pill = $("modePill");
-    let label = live ? "เชื่อมต่อ Google Sheets แล้ว" : "โหมดทดลอง";
+    const sync = state.syncStatus || {};
+    const pending = Number(sync.pending) || 0;
+    const failed = Number(sync.failed) || 0;
+    const online = sync.online !== false && (typeof navigator === "undefined" || navigator.onLine !== false);
+    let label = live ? "เชื่อมต่อแล้ว · ซิงค์ครบ" : "โหมดทดลอง";
+    let short = live ? "ซิงค์ครบ" : "โหมดทดลอง";
     let cls = live ? "live" : "demo";
-    if (live && state.syncing) {
-      label = "กำลังซิงค์...";
+    if (live && failed) {
+      label = "ส่งไม่ผ่าน " + failed;
+      short = label;
+      cls = "fail";
+    } else if (live && !online) {
+      label = "ออฟไลน์ · รอ " + pending;
+      short = label;
+      cls = "offline";
+    } else if (live && (pending || sync.flushing || state.syncing)) {
+      label = pending ? "กำลังส่ง (" + pending + ")" : "กำลังซิงค์...";
+      short = pending ? "รอส่ง " + pending : "ซิงค์...";
       cls = "sync";
-    } else if (state.saving) {
+    } else if (state.saving && !live) {
       label = "กำลังบันทึก...";
-      cls = live ? "sync" : "demo";
+      short = "บันทึก...";
+      cls = "demo";
     }
     pill.className = "pill " + cls;
-    const short = live && state.syncing ? "ซิงค์..." : state.saving ? "บันทึก..." : live ? "เชื่อมต่อแล้ว" : "โหมดทดลอง";
     pill.innerHTML = '<span class="dot"></span><span class="pill-label-full">' + label + '</span><span class="pill-label-short">' + short + "</span>";
-    pill.title = label;
+    pill.title = live ? "คิวซิงค์ข้อมูล" : label;
   }
 
   function kpiCard(label, value, hint, tone, icon) {
@@ -2169,7 +2182,7 @@
         records: [{ workerId: workerId, teamId: worker.teamId, status: status, otHours: status === "absent" ? 0 : otHours }]
       });
       state.data = result.data;
-      toast("บันทึกสำเร็จ ✓ เช็กชื่อ " + (worker ? worker.name : workerId));
+      toast(queuedToast(result, "บันทึกสำเร็จ ✓ เช็กชื่อ " + (worker ? worker.name : workerId)));
       render();
     } catch (err) {
       toast("บันทึกไม่สำเร็จ: " + err.message, true, true);
@@ -2878,12 +2891,71 @@
 
   function closeSettings() { $("settingsModal").classList.remove("open"); }
 
+  async function refreshSyncStatus() {
+    if (!API.getSyncStatus) return;
+    try {
+      state.syncStatus = await API.getSyncStatus();
+      renderNav();
+      if ($("syncQueueModal") && $("syncQueueModal").classList.contains("open")) renderSyncQueue();
+    } catch (err) {}
+  }
+
+  function formatBytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+    return Math.max(1, Math.round(n / 1024)) + " KB";
+  }
+
+  function statusBadge(status) {
+    const label = status === "failed" ? "ส่งไม่ผ่าน" : status === "syncing" ? "กำลังส่ง" : "รอส่ง";
+    return '<span class="sync-badge ' + esc(status) + '">' + label + "</span>";
+  }
+
+  async function renderSyncQueue() {
+    const summary = $("syncQueueSummary");
+    const list = $("syncQueueList");
+    if (!summary || !list) return;
+    const sync = API.getSyncStatus ? await API.getSyncStatus() : { items: [] };
+    state.syncStatus = sync;
+    const onlineText = sync.online === false ? "ออฟไลน์" : "ออนไลน์";
+    summary.textContent = onlineText + " · รอส่ง " + (sync.pending || 0) + " · ส่งไม่ผ่าน " + (sync.failed || 0) +
+      " · รูปในคิว " + (sync.photos || 0) + " ไฟล์ (" + formatBytes(sync.photoBytes || 0) + ")";
+    const items = sync.items || [];
+    if (!items.length) {
+      list.innerHTML = '<div class="card empty">ไม่มีรายการค้างในคิวซิงค์</div>';
+      return;
+    }
+    list.innerHTML = items.map(function (item) {
+      const when = item.createdAt ? new Date(item.createdAt).toLocaleString("th-TH") : "";
+      return '<article class="sync-queue-item"><strong>' + esc(item.label || item.action) + "</strong>" +
+        '<div class="sync-queue-meta">' + statusBadge(item.status) + " · " + esc(when) +
+        (item.retries ? " · ลองแล้ว " + item.retries + " ครั้ง" : "") + "</div>" +
+        (item.lastError ? '<div class="sync-queue-error">' + esc(item.lastError) + "</div>" : "") +
+        "</article>";
+    }).join("");
+  }
+
+  async function openSyncQueue() {
+    if (!API.isLive()) {
+      toast("คิวซิงค์ใช้เมื่อเชื่อม Google Sheets");
+      return;
+    }
+    $("syncQueueModal").classList.add("open");
+    await renderSyncQueue();
+  }
+
+  function closeSyncQueue() {
+    $("syncQueueModal").classList.remove("open");
+  }
+
   async function reloadData(message) {
     state.loading = true;
     render();
     try {
       state.data = await API.loadAll();
       state.error = "";
+      if (API.isLive() && API.flushOutbox) API.flushOutbox(true).catch(function () {});
+      await refreshSyncStatus();
       if (message) toast(message);
     } catch (err) {
       state.error = err.message;
@@ -2915,6 +2987,43 @@
       $("drawerBack").classList.remove("open");
     });
     $("settingsBtn").addEventListener("click", openSettings);
+    $("modePill").addEventListener("click", function () { openSyncQueue().catch(function () {}); });
+    if ($("closeSyncQueueBtn")) $("closeSyncQueueBtn").addEventListener("click", closeSyncQueue);
+    if ($("syncQueueModal")) $("syncQueueModal").addEventListener("click", function (ev) { if (ev.target === $("syncQueueModal")) closeSyncQueue(); });
+    if ($("syncNowBtn")) $("syncNowBtn").addEventListener("click", async function () {
+      try {
+        await API.flushOutbox(true);
+        if (API.loadAll) state.data = await API.loadAll();
+        await refreshSyncStatus();
+        state.preserveScroll = true;
+        render();
+        toast("ซิงค์ตอนนี้แล้ว");
+      } catch (err) {
+        toast(err.message, true, true);
+      }
+    });
+    if ($("retryFailedBtn")) $("retryFailedBtn").addEventListener("click", async function () {
+      try {
+        await API.retryFailedOutbox();
+        await refreshSyncStatus();
+        toast("กำลังลองส่งรายการที่พังใหม่");
+      } catch (err) {
+        toast(err.message, true, true);
+      }
+    });
+    if ($("discardFailedBtn")) $("discardFailedBtn").addEventListener("click", async function () {
+      if (!window.confirm("ลบรายการที่ส่งไม่ผ่านออกจากคิวหรือไม่")) return;
+      try {
+        const data = await API.discardFailedOutbox();
+        if (data) state.data = data;
+        await refreshSyncStatus();
+        state.preserveScroll = true;
+        render();
+        toast("ลบรายการที่พังแล้ว");
+      } catch (err) {
+        toast(err.message, true, true);
+      }
+    });
     if ($("goOtSettingsBtn")) $("goOtSettingsBtn").addEventListener("click", function () {
       closeSettings();
       state.view = "setup";
@@ -2991,8 +3100,30 @@
     if (NAV.some(function (n) { return n.id === hash; })) state.view = hash;
     state.attendanceDate = today();
     state.planDate = todayBangkok();
+    if (API.onSyncChange) {
+      API.onSyncChange(function (info) {
+        state.syncStatus = info;
+        if (info && info.data) state.data = info.data;
+        renderNav();
+        if ($("syncQueueModal") && $("syncQueueModal").classList.contains("open")) renderSyncQueue();
+        if (info && info.type === "item-success" && !userIsTyping()) {
+          state.preserveScroll = true;
+          render();
+        }
+      });
+    }
+    window.addEventListener("online", function () {
+      refreshSyncStatus();
+      if (API.isLive() && API.flushOutbox) API.flushOutbox(true).catch(function () {});
+    });
+    window.addEventListener("offline", function () { refreshSyncStatus(); });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible" && API.isLive() && API.flushOutbox) {
+        API.flushOutbox().catch(function () {});
+      }
+    });
     if (API.isLive()) {
-      const cached = API.loadLiveCache();
+      const cached = API.loadCachedState ? await API.loadCachedState() : API.loadLiveCache();
       if (cached && cached.workers) {
         state.data = cached;
         state.loading = false;
@@ -3002,15 +3133,18 @@
         try {
           state.data = await API.loadAll();
           state.error = "";
+          if (API.flushOutbox) await API.flushOutbox();
         } catch (err) {
           toast(err.message, true, true);
         }
         state.syncing = false;
+        await refreshSyncStatus();
         render();
         return;
       }
     }
     await reloadData();
+    await refreshSyncStatus();
   }
 
   boot();

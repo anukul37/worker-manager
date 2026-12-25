@@ -43,9 +43,25 @@
     return JSON.parse(JSON.stringify(data || {}));
   }
 
+  function stripHeavyPhotos(data) {
+    const copy = cloneData(data || {});
+    function stripValue(value) {
+      if (typeof value === "string" && value.indexOf("data:") === 0) return "";
+      if (Array.isArray(value)) return value.map(stripValue);
+      return value;
+    }
+    (copy.progressLogs || []).forEach(function (row) { row.photos = stripValue(row.photos || []); });
+    (copy.teamLogs || []).forEach(function (row) { row.photos = stripValue(row.photos || []); });
+    (copy.advances || []).forEach(function (row) { row.slipPhoto = stripValue(row.slipPhoto || ""); });
+    (copy.transactions || []).forEach(function (row) {
+      if (row.slipUrl && String(row.slipUrl).indexOf("data:") === 0) row.slipUrl = "";
+    });
+    return copy;
+  }
+
   function saveLiveCache(data) {
     try {
-      localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify(data));
+      localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify(stripHeavyPhotos(data)));
       return true;
     } catch (err) {
       return false;
@@ -464,8 +480,15 @@
     ensureShape(data);
 
     if (action === "addSite") {
+      const existingSiteId = payload.id || payload.siteId;
+      if (existingSiteId && siteById(data, existingSiteId)) {
+        const site = siteById(data, existingSiteId);
+        const team = (data.teams || []).find(function (t) { return t.siteId === site.id; }) || null;
+        const contract = (data.contracts || []).find(function (c) { return c.siteId === site.id; }) || null;
+        return { site: site, team: team, contract: contract };
+      }
       const site = {
-        id: uid("S"),
+        id: payload.id || payload.siteId || uid("S"),
         name: payload.name,
         location: payload.location || "",
         type: payload.type || "construction",
@@ -478,7 +501,7 @@
       };
       data.sites.push(site);
       const team = {
-        id: uid("T"),
+        id: payload.teamRecordId || payload.teamIdNew || uid("T"),
         name: payload.teamName || ("ทีม" + payload.name),
         siteId: site.id,
         workType: payload.type || "construction",
@@ -489,7 +512,7 @@
       let contract = null;
       if (payload.type === "contract") {
         contract = {
-          id: uid("C"),
+          id: payload.contractId || uid("C"),
           siteId: site.id,
           title: payload.name,
           teamId: team.id,
@@ -505,7 +528,7 @@
         const parts = [0.3, 0.4, 0.3];
         ["งวด 1 เริ่มงาน", "งวด 2 งานกลางทาง", "งวด 3 ส่งมอบ"].forEach(function (name, i) {
           data.milestones.push({
-            id: uid("M"),
+            id: (payload.milestoneIds && payload.milestoneIds[i]) || uid("M"),
             contractId: contract.id,
             name: name,
             amount: Math.round(total * parts[i]),
@@ -515,11 +538,17 @@
           });
         });
       }
-      return { site: site, team: team, contract: contract };
+      const milestones = contract
+        ? (data.milestones || []).filter(function (m) { return m.contractId === contract.id; })
+        : [];
+      return { site: site, team: team, contract: contract, milestones: milestones };
     }
 
     if (action === "addWorker") {
-      const code = nextWorkerCode(data);
+      if ((payload.id || payload.code) && workerById(data, payload.id || payload.code)) {
+        return { worker: workerById(data, payload.id || payload.code) };
+      }
+      const code = payload.id || payload.code || nextWorkerCode(data);
       const worker = {
         id: code,
         code: code,
@@ -540,7 +569,11 @@
     if (action === "bulkAddWorkers") {
       const created = [];
       (payload.workers || []).forEach(function (row) {
-        const code = nextWorkerCode(data);
+        if (row && (row.id || row.code) && workerById(data, row.id || row.code)) {
+          created.push(workerById(data, row.id || row.code));
+          return;
+        }
+        const code = (row && (row.id || row.code)) || nextWorkerCode(data);
         const worker = {
           id: code,
           code: code,
@@ -587,7 +620,7 @@
           return a.date === date && a.workerId === rec.workerId;
         });
         const row = {
-          id: existing ? existing.id : uid("A"),
+          id: existing ? existing.id : (rec.id || uid("A")),
           date: date,
           workerId: rec.workerId,
           teamId: rec.teamId || (worker && worker.teamId) || "",
@@ -607,8 +640,11 @@
     }
 
     if (action === "addTeamLog") {
+      if (payload.id && (data.teamLogs || []).some(function (l) { return l.id === payload.id; })) {
+        return { log: data.teamLogs.find(function (l) { return l.id === payload.id; }) };
+      }
       const log = {
-        id: uid("TL"),
+        id: payload.id || uid("TL"),
         date: payload.date || todayIso(),
         teamId: payload.teamId,
         output: payload.output || "",
@@ -621,8 +657,11 @@
     }
 
     if (action === "addProgressLog") {
+      if (payload.id && (data.progressLogs || []).some(function (l) { return l.id === payload.id; })) {
+        return { log: data.progressLogs.find(function (l) { return l.id === payload.id; }) };
+      }
       const log = {
-        id: uid("P"),
+        id: payload.id || uid("P"),
         siteId: payload.siteId || "",
         teamId: payload.teamId || "",
         contractId: payload.contractId || "",
@@ -650,8 +689,11 @@
     }
 
     if (action === "addAdvance") {
+      if (payload.id && (data.advances || []).some(function (a) { return a.id === payload.id; })) {
+        return { advance: data.advances.find(function (a) { return a.id === payload.id; }) };
+      }
       const adv = {
-        id: uid("ADV"),
+        id: payload.id || uid("ADV"),
         workerId: payload.workerId,
         type: payload.type || "wage",
         amount: Number(payload.amount) || 0,
@@ -711,8 +753,11 @@
     }
 
     if (action === "addVariation") {
+      if (payload.id && (data.variations || []).some(function (v) { return v.id === payload.id; })) {
+        return { variation: data.variations.find(function (v) { return v.id === payload.id; }) };
+      }
       const vo = {
-        id: uid("V"),
+        id: payload.id || uid("V"),
         contractId: payload.contractId,
         type: payload.type || "add",
         title: payload.title,
@@ -798,6 +843,9 @@
       };
       if (!row.title) throw new Error("กรุณาใส่ชื่อรายการ");
       if (!(row.amount > 0)) throw new Error("กรุณาใส่จำนวนเงิน");
+      if (payload.id && data.transactions.some(function (t) { return t.id === payload.id; })) {
+        return { transaction: data.transactions.find(function (t) { return t.id === payload.id; }) };
+      }
       data.transactions.unshift(row);
       return { transaction: row };
     }
@@ -822,11 +870,16 @@
       const name = String(payload.name || "").trim();
       if (!name) throw new Error("กรุณาใส่ชื่อหมวดหมู่");
       const type = payload.type === "income" ? "income" : "expense";
-      if (data.categories.some(function (c) { return c.name === name && c.type === type; })) {
+      if (payload.id && data.categories.some(function (c) { return c.id === payload.id; })) {
+        return { category: data.categories.find(function (c) { return c.id === payload.id; }) };
+      }
+      const sameName = data.categories.find(function (c) { return c.name === name && c.type === type; });
+      if (sameName) {
+        if (payload.id) return { category: sameName };
         throw new Error("มีหมวดหมู่นี้อยู่แล้ว");
       }
       const cat = {
-        id: uid("CAT"),
+        id: payload.id || uid("CAT"),
         name: name,
         type: type,
         isSystem: false,
@@ -881,7 +934,7 @@
       data.dailyPlans = data.dailyPlans || [];
       const existing = payload.id ? data.dailyPlans.find(function (p) { return p.id === payload.id; }) : null;
       const plan = {
-        id: existing ? existing.id : nextDailyPlanId(data),
+        id: existing ? existing.id : (payload.id || nextDailyPlanId(data)),
         date: date,
         siteId: siteId,
         teamId: teamId,
@@ -949,11 +1002,15 @@
       (payload.items || payload.bonuses || []).forEach(function (item) {
         const amount = Number(item && item.amount) || 0;
         if (!(amount > 0) || !item.workerId) return;
+        if (item.id && (data.bonuses || []).some(function (b) { return b.id === item.id; })) {
+          created.push(data.bonuses.find(function (b) { return b.id === item.id; }));
+          return;
+        }
         const worker = workerById(data, item.workerId);
         if (!worker) throw new Error("ไม่พบคนงาน " + item.workerId);
         const team = teamById(data, worker.teamId);
         const bonus = {
-          id: uid("BN"),
+          id: item.id || uid("BN"),
           date: date,
           workerId: worker.id,
           siteId: item.siteId || (team ? team.siteId : ""),
@@ -1029,16 +1086,38 @@
     throw new Error("ไม่รู้จักคำสั่ง " + action);
   }
 
+  let activeAbort = null;
+
   async function gasRequest(action, payload) {
     const url = getGasUrl();
     if (!url) throw new Error("ยังไม่ได้ตั้งค่า URL ของ Apps Script");
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      throw new Error("เชื่อมต่อไม่สำเร็จ");
+    }
     const body = Object.assign({ action: action, token: getToken() }, payload || {});
-    const res = await fetch(url, {
-      method: "POST",
-      redirect: "follow",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(body)
-    });
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    activeAbort = controller;
+    const timer = controller ? setTimeout(function () { controller.abort(); }, 45000) : null;
+    let res;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(body),
+        signal: controller ? controller.signal : undefined
+      });
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      if (activeAbort === controller) activeAbort = null;
+      if (err && err.name === "AbortError") {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) throw new Error("เชื่อมต่อไม่สำเร็จ");
+        throw new Error("หมดเวลารอเซิร์ฟเวอร์");
+      }
+      throw new Error("เชื่อมต่อไม่สำเร็จ");
+    }
+    if (timer) clearTimeout(timer);
+    if (activeAbort === controller) activeAbort = null;
     if (!res.ok) throw new Error("เชื่อมต่อไม่สำเร็จ (" + res.status + ")");
     const text = await res.text();
     let json;
@@ -1048,7 +1127,9 @@
       throw new Error("เซิร์ฟเวอร์ตอบกลับไม่ใช่ JSON — ตรวจว่า Deploy เป็น Web App และสิทธิ์เป็น Anyone");
     }
     if (!json || json.ok === false) {
-      throw new Error((json && json.error) || "คำขอไม่สำเร็จ");
+      const fail = new Error((json && json.error) || "คำขอไม่สำเร็จ");
+      fail.permanent = true;
+      throw fail;
     }
     return json;
   }
@@ -1149,10 +1230,139 @@
     return null;
   }
 
+  const syncListeners = [];
+  let outboxEngine = null;
+  let outboxReady = null;
+  let lastSyncInfo = { online: true, pending: 0, failed: 0, photos: 0, photoBytes: 0, flushing: false };
+
+  function emitSync(info) {
+    lastSyncInfo = Object.assign({}, lastSyncInfo, info || {});
+    if (info && info.data) rememberLive(info.data);
+    syncListeners.forEach(function (fn) {
+      try { fn(lastSyncInfo); } catch (err) {}
+    });
+  }
+
+  function ensureOutbox() {
+    if (outboxEngine) return Promise.resolve(outboxEngine);
+    if (outboxReady) return outboxReady;
+    outboxReady = Promise.resolve().then(function () {
+      const OS = global.OfflineStore;
+      if (!OS) return null;
+      const adapter = (typeof indexedDB !== "undefined") ? OS.createIndexedDbAdapter() : OS.createMemoryAdapter();
+      const store = OS.createStore(adapter);
+      outboxEngine = OS.createOutboxEngine({
+        store: store,
+        applyLocal: function (data, action, payload) { return applyLocal(data, action, payload); },
+        applyDelta: applyDelta,
+        send: function (action, payload) { return gasRequest(action, payload); },
+        isOnline: function () { return typeof navigator === "undefined" ? true : navigator.onLine !== false; },
+        onChange: function (info) {
+          store.stats().then(function (stats) {
+            emitSync({
+              data: info.data || (outboxEngine && outboxEngine.getLocalState()),
+              pending: stats.pending,
+              failed: stats.failed,
+              photos: stats.photos,
+              photoBytes: stats.photoBytes,
+              items: stats.items,
+              flushing: Boolean(info.flushing),
+              online: typeof navigator === "undefined" ? true : navigator.onLine !== false,
+              type: info.type
+            });
+          }).catch(function () {});
+        }
+      });
+      if (typeof window !== "undefined") {
+        window.addEventListener("offline", function () {
+          if (activeAbort) {
+            try { activeAbort.abort(); } catch (err) {}
+          }
+        });
+      }
+      return store.ready().then(function () { return outboxEngine; });
+    }).catch(function (err) {
+      console.warn("offline store unavailable", err);
+      outboxEngine = null;
+      return null;
+    });
+    return outboxReady;
+  }
+
+  async function loadCachedState() {
+    const engine = await ensureOutbox();
+    if (engine) {
+      const snap = await engine.store.loadSnapshot();
+      if (snap && snap.workers) return normalizeLive(snap);
+    }
+    return loadLiveCache();
+  }
+
+  async function getSyncStatus() {
+    const engine = await ensureOutbox();
+    const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+    if (!engine) {
+      return { online: online, pending: 0, failed: 0, photos: 0, photoBytes: 0, items: [], flushing: false, live: isLive() };
+    }
+    const stats = await engine.stats();
+    lastSyncInfo = {
+      online: online,
+      pending: stats.pending,
+      failed: stats.failed,
+      photos: stats.photos,
+      photoBytes: stats.photoBytes,
+      items: stats.items,
+      flushing: Boolean(lastSyncInfo.flushing),
+      live: isLive(),
+      data: engine.getLocalState()
+    };
+    return lastSyncInfo;
+  }
+
+  function onSyncChange(fn) {
+    if (typeof fn === "function") syncListeners.push(fn);
+  }
+
+  async function flushOutbox(force) {
+    if (!isLive()) return getSyncStatus();
+    const engine = await ensureOutbox();
+    if (!engine) return getSyncStatus();
+    await engine.flush({ force: Boolean(force) });
+    return getSyncStatus();
+  }
+
+  async function retryFailedOutbox() {
+    const engine = await ensureOutbox();
+    if (!engine) return getSyncStatus();
+    await engine.retryFailed();
+    return getSyncStatus();
+  }
+
+  async function discardFailedOutbox() {
+    const engine = await ensureOutbox();
+    if (!engine) return null;
+    const data = await engine.discardFailed();
+    if (data) rememberLive(data);
+    return data;
+  }
+
   async function loadAll() {
     if (!isLive()) return loadDemo();
-    const json = await gasRequest("getAllData", {});
-    return rememberLive(json.data);
+    const engine = await ensureOutbox();
+    if (engine) await engine.hydrate(liveMemory || loadLiveCache());
+    try {
+      const json = await gasRequest("getAllData", {});
+      const server = normalizeLive(json.data);
+      if (engine) {
+        const local = await engine.reconcile(server);
+        return rememberLive(local);
+      }
+      return rememberLive(server);
+    } catch (err) {
+      const cached = (engine && engine.getLocalState()) || liveMemory || loadLiveCache();
+      if (cached) return rememberLive(cached);
+      throw err;
+    }
   }
 
   async function mutate(action, payload) {
@@ -1163,11 +1373,29 @@
       if (!ok) throw new Error("บันทึกในเครื่องไม่สำเร็จ พื้นที่จัดเก็บเต็ม ลองลดจำนวนรูป");
       return { ok: true, data: ensureShape(data), result: result };
     }
-    const json = await gasRequest(action, payload);
-    let fresh = mergeWriteResponse(liveMemory || loadLiveCache() || {}, json);
-    if (!fresh) fresh = await loadAll();
-    else rememberLive(fresh);
-    return { ok: true, data: cloneData(fresh), result: json.result || json, patch: json.patch || null, mode: json.mode || (json.data ? "full" : "delta") };
+    const engine = await ensureOutbox();
+    if (!engine) {
+      const json = await gasRequest(action, payload);
+      let fresh = mergeWriteResponse(liveMemory || loadLiveCache() || {}, json);
+      if (!fresh) fresh = await loadAll();
+      else rememberLive(fresh);
+      return { ok: true, data: cloneData(fresh), result: json.result || json, patch: json.patch || null, mode: json.mode || (json.data ? "full" : "delta") };
+    }
+    if (!engine.getLocalState()) {
+      engine.setLocalState(liveMemory || loadLiveCache() || {});
+      await engine.reconcile(engine.getLocalState() || {});
+    }
+    const queued = await engine.enqueueMutation(action, payload || {});
+    rememberLive(queued.data);
+    return {
+      ok: true,
+      queued: true,
+      data: cloneData(queued.data),
+      result: queued.result,
+      pending: queued.stats.pending,
+      failed: queued.stats.failed,
+      coalesced: queued.coalesced
+    };
   }
 
   global.API = {
@@ -1183,12 +1411,20 @@
     resetDemo: resetDemo,
     loadLiveCache: loadLiveCache,
     saveLiveCache: saveLiveCache,
+    loadCachedState: loadCachedState,
     applyDelta: applyDelta,
+    applyLocal: applyLocal,
     mergeWriteResponse: mergeWriteResponse,
     normalizeLive: normalizeLive,
     wageOf: wageOf,
     wageBreakdown: wageBreakdown,
     todayIso: todayIso,
-    defaultPhases: defaultPhases
+    defaultPhases: defaultPhases,
+    ensureOutbox: ensureOutbox,
+    getSyncStatus: getSyncStatus,
+    onSyncChange: onSyncChange,
+    flushOutbox: flushOutbox,
+    retryFailedOutbox: retryFailedOutbox,
+    discardFailedOutbox: discardFailedOutbox
   };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -33,6 +33,7 @@
 | `styles.css` | หน้าตาแอป |
 | `app.js` | หน้าจอและการใช้งาน |
 | `api.js` | โหมดทดลองและการเรียก Google Apps Script |
+| `offlineStore.js` | คิวบันทึกออฟไลน์และที่เก็บรูปใน IndexedDB |
 | `mockData.js` | ข้อมูลตัวอย่าง |
 | `config.js` | วาง URL ของ Web App ได้ที่นี่ |
 | `gas/Code.gs` | แบ็กเอนด์ Google Sheets |
@@ -70,3 +71,5 @@
 รูปหน้างานและสลิปจะถูกย่อในเบราว์เซอร์ก่อนส่ง ในโหมดทดลองรูปถูกเก็บในเครื่อง และในโหมดจริงจะอัปโหลดไปโฟลเดอร์ Drive ชื่อ `WorkerManager_Photos`
 
 หลังวาง `gas/Code.gs` ชุดใหม่ ให้รัน `setupDatabase` เพื่อสร้างแท็บ `Transactions` `Categories` `Accounts` `DailyPlans` และ `Bonuses` พร้อมคอลัมน์ `otRule` ในชีต `Workers` แล้ว Deploy Web App เป็น **New version** หากพบรหัสคนงานซ้ำ ให้รัน `repairDuplicateWorkerIds` จากตัวแก้ไข Apps Script คำสั่งบันทึกชุดใหม่คืนค่าแบบ delta เพื่อไม่ต้องอ่านชีตทั้งก้อนทุกครั้ง
+
+เมื่อเชื่อม Google Sheets แอปจะบันทึกลงเครื่องทันที แล้วส่งคิวไปเซิร์ฟเวอร์เบื้องหลัง รูปหน้างานเก็บใน IndexedDB ไม่ใส่ใน `localStorage` กดป้ายสถานะด้านบนเพื่อเปิด **คิวซิงค์ข้อมูล** ได้
