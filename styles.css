@@ -655,6 +655,8 @@ tr:last-child td { border-bottom: 0; }
 }
 .modal.wide { width: min(760px, 100%); }
 .modal h3 { margin: 0 0 12px; }
+.finance-edit-note { margin: 0 0 12px; }
+.ledger-source-lock { color: var(--muted, #64748b); font-size: 12px; white-space: nowrap; }
 .lightbox img { width: 100%; border-radius: 12px; max-height: 75vh; object-fit: contain; background: #0f172a; }
 
 .toast-stack {

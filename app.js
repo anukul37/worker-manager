@@ -90,6 +90,9 @@
     finFormType: "expense",
     finFormStatus: "settled",
     finSlip: "",
+    finEditId: "",
+    finEditDraft: null,
+    finDeleteId: "",
     catName: "",
     catType: "expense",
     quickCatName: "",
@@ -1194,9 +1197,18 @@
       manual: "บันทึกเอง",
       auto_wage: "ดึงจากเช็กชื่อ",
       auto_advance: "ดึงจากเบิกรายคน",
+      auto_bonus: "ดึงจากเงินเพิ่มพิเศษ",
       auto_milestone: "ดึงจากงวดงานเหมา",
       auto_variation: "ดึงจากงานเพิ่ม/ลด"
     })[source] || source || "บันทึกเอง";
+  }
+
+  function isManualTx(tx) {
+    return !tx || !tx.source || tx.source === "manual";
+  }
+
+  function txById(id) {
+    return (state.data.transactions || []).find(function (t) { return t.id === id; });
   }
 
   function categoryNameOptions(type, selected, includeHidden) {
@@ -1300,6 +1312,7 @@
       "</div>" +
       '<div class="subtotal-bar"><span>รายรับ <b class="amount-in num">' + baht(inn) + "</b></span><span>รายจ่าย <b class='amount-out num'>" + baht(out) +
         "</b></span><span>สุทธิ <b class='num'>" + baht(inn - out) + "</b></span></div>" +
+      '<p class="note finance-edit-note">รายการที่บันทึกเองแก้ไขและลบได้ ส่วนรายการที่ดึงอัตโนมัติให้แก้ที่งานต้นทาง เช่น เช็กชื่อ เบิกรายคน หรืองวดงาน</p>' +
       '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>วันที่</th><th>ไซต์งาน</th><th>รายการ / คู่ค้า</th><th>หมวดหมู่</th><th>ที่มา</th><th>บัญชี</th><th>สลิป</th><th>สถานะ</th><th>จำนวนเงิน</th><th></th></tr></thead><tbody>' +
         (rows.length ? rows.map(function (t) {
           const site = siteById(t.siteId);
@@ -1312,7 +1325,8 @@
             txStatusLabel(t) + "</span></td><td class='num " + (t.type === "income" ? "amount-in" : "amount-out") + "'>" +
             (t.type === "income" ? "+" : "-") + baht(t.amount) + "</td><td><div class='actions'>" +
             (t.status === "pending" ? '<button class="btn sm emerald" data-settle-tx="' + t.id + '" type="button">ตัดยอดแล้ว</button>' : "") +
-            ((!t.source || t.source === "manual") ? '<button class="btn sm rose" data-del-tx="' + t.id + '" type="button">ลบ</button>' : "") +
+            (isManualTx(t) ? '<button class="btn sm" data-edit-tx="' + t.id + '" type="button">แก้ไข</button>' : '<span class="ledger-source-lock" title="รายการนี้ดึงจากงานต้นทาง">ผูกต้นทาง</span>') +
+            (isManualTx(t) ? '<button class="btn sm rose" data-del-tx="' + t.id + '" type="button">ลบ</button>' : "") +
             "</div></td></tr>";
         }).join("") : '<tr><td colspan="10" class="empty">ไม่พบรายการตามตัวกรอง</td></tr>') +
       "</tbody></table></div></section>"
@@ -1349,6 +1363,224 @@
         '<div class="actions" style="margin-top:12px"><button class="btn primary" id="saveTx" type="button">บันทึกรายการ</button></div>' +
       "</section>"
     );
+  }
+
+  function financeEditHtml() {
+    const draft = state.finEditDraft;
+    if (!draft) return "";
+    const type = draft.type === "income" ? "income" : "expense";
+    const slipSrc = draft.clearSlip ? "" : (draft.slipPhoto || draft.slipUrl || "");
+    return (
+      '<div class="actions" style="margin-bottom:12px">' +
+        '<div class="seg"><button type="button" data-edit-type="expense" class="' + (type === "expense" ? "on" : "") + '">รายจ่าย (-)</button>' +
+        '<button type="button" data-edit-type="income" class="' + (type === "income" ? "on" : "") + '">รายรับ (+)</button></div>' +
+        '<div class="seg"><button type="button" data-edit-status="settled" class="' + (draft.status !== "pending" ? "on" : "") + '">' +
+          (type === "income" ? "รับเงินแล้ว" : "จ่ายเงินแล้ว") + "</button>" +
+        '<button type="button" data-edit-status="pending" class="' + (draft.status === "pending" ? "on" : "") + '">ตั้งเบิก/วางบิล</button></div>' +
+      "</div>" +
+      '<div class="form-grid">' +
+        '<div class="field"><label>ไซต์งาน</label><select id="editTxSite"><option value="">ไม่ระบุไซต์</option>' +
+          state.data.sites.map(function (s) { return '<option value="' + s.id + '"' + (s.id === draft.siteId ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") + "</select></div>" +
+        '<div class="field"><label>หมวดหมู่</label><select id="editTxCategory">' + categoryNameOptions(type, draft.category, true) + "</select></div>" +
+        '<div class="field"><label>บัญชี / ช่องทางจ่าย</label><select id="editTxAccount">' +
+          (state.data.accounts || []).map(function (a) { return '<option value="' + a.id + '"' + (a.id === draft.accountId ? " selected" : "") + ">" + esc(a.name) + "</option>"; }).join("") + "</select></div>" +
+        '<div class="field"><label>ชื่อรายการ *</label><input id="editTxTitle" value="' + esc(draft.title || "") + '" placeholder="เช่น ซื้อปูนซีเมนต์"></div>' +
+        '<div class="field"><label>จำนวนเงิน (บาท) *</label><input id="editTxAmount" type="number" min="0" value="' + esc(draft.amount) + '"></div>' +
+        '<div class="field"><label>วันที่รายการ</label><input id="editTxDate" type="date" value="' + esc(draft.date || today()) + '"></div>' +
+        '<div class="field"><label>ลูกค้า/ร้านค้า</label><input id="editTxParty" value="' + esc(draft.counterparty || "") + '" placeholder="ชื่อลูกค้าหรือร้านค้า"></div>' +
+        '<div class="field"><label>หมายเหตุ / เลขที่บิล</label><input id="editTxNote" value="' + esc(draft.note || "") + '"></div>' +
+        '<div class="field span-2"><label>สลิป / ใบเสร็จ</label><input id="editTxSlip" type="file" accept="image/*"></div>' +
+      "</div>" +
+      (slipSrc ? '<div class="thumbs"><button type="button" data-lightbox="' + esc(slipSrc) + '" data-title="สลิป"><img src="' + esc(slipSrc) + '" alt="สลิป"></button></div>' +
+        '<div class="actions" style="margin-top:8px"><button class="btn sm" id="clearEditTxSlip" type="button">ลบสลิป</button></div>' : "") +
+      '<div class="actions" style="margin-top:12px">' +
+        '<button class="btn primary" id="saveEditTx" type="button">บันทึกการแก้ไข</button>' +
+        '<button class="btn" id="cancelEditTx" type="button">ยกเลิก</button>' +
+      "</div>"
+    );
+  }
+
+  function readFinanceEditForm() {
+    const draft = state.finEditDraft || {};
+    return {
+      id: state.finEditId,
+      date: ($("editTxDate") && $("editTxDate").value) || draft.date || today(),
+      siteId: $("editTxSite") ? $("editTxSite").value : (draft.siteId || ""),
+      type: draft.type === "income" ? "income" : "expense",
+      category: $("editTxCategory") ? $("editTxCategory").value : (draft.category || ""),
+      title: $("editTxTitle") ? $("editTxTitle").value.trim() : String(draft.title || "").trim(),
+      counterparty: $("editTxParty") ? $("editTxParty").value.trim() : String(draft.counterparty || "").trim(),
+      accountId: $("editTxAccount") ? $("editTxAccount").value : (draft.accountId || "ACC-01"),
+      amount: $("editTxAmount") ? Number($("editTxAmount").value) || 0 : Number(draft.amount) || 0,
+      status: draft.status === "pending" ? "pending" : "settled",
+      note: $("editTxNote") ? $("editTxNote").value.trim() : String(draft.note || "").trim(),
+      slipUrl: draft.clearSlip ? "" : (draft.slipUrl || ""),
+      slipPhoto: draft.slipPhoto || "",
+      clearSlip: Boolean(draft.clearSlip)
+    };
+  }
+
+  function syncFinanceEditDraftFromForm() {
+    if (!state.finEditDraft || !$("editTxTitle")) return;
+    const next = readFinanceEditForm();
+    state.finEditDraft = Object.assign({}, state.finEditDraft, next);
+  }
+
+  function renderFinanceEditModal() {
+    const body = $("financeEditBody");
+    if (!body) return;
+    body.innerHTML = financeEditHtml();
+    bindFinanceEditForm();
+  }
+
+  function openFinanceEdit(id) {
+    const tx = txById(id);
+    if (!tx) return toast("ไม่พบรายการ", true, true);
+    if (!isManualTx(tx)) return toast("แก้ไขได้เฉพาะรายการที่บันทึกเอง", true, true);
+    state.finEditId = tx.id;
+    state.finEditDraft = {
+      id: tx.id,
+      date: tx.date || today(),
+      siteId: tx.siteId || "",
+      type: tx.type === "income" ? "income" : "expense",
+      category: tx.category || "",
+      title: tx.title || "",
+      counterparty: tx.counterparty || "",
+      accountId: tx.accountId || "ACC-01",
+      amount: Number(tx.amount) || 0,
+      status: tx.status === "pending" ? "pending" : "settled",
+      note: tx.note || "",
+      slipUrl: tx.slipUrl || "",
+      slipPhoto: "",
+      clearSlip: false
+    };
+    renderFinanceEditModal();
+    $("financeEditModal").classList.add("open");
+  }
+
+  function closeFinanceEdit() {
+    if ($("financeEditModal")) $("financeEditModal").classList.remove("open");
+    state.finEditId = "";
+    state.finEditDraft = null;
+    if ($("financeEditBody")) $("financeEditBody").innerHTML = "";
+  }
+
+  function openFinanceDelete(id) {
+    const tx = txById(id);
+    if (!tx) return toast("ไม่พบรายการ", true, true);
+    if (!isManualTx(tx)) return toast("ลบได้เฉพาะรายการที่บันทึกเอง", true, true);
+    const copy = API.financeDeleteConfirm ? API.financeDeleteConfirm(tx) : {
+      title: "ยืนยันการลบรายการ",
+      body: "ต้องการลบ \"" + (tx.title || "รายการนี้") + "\" หรือไม่",
+      confirmLabel: "ยืนยันลบ",
+      cancelLabel: "ยกเลิก"
+    };
+    state.finDeleteId = tx.id;
+    if ($("financeDeleteTitle")) $("financeDeleteTitle").textContent = copy.title;
+    if ($("financeDeleteBody")) $("financeDeleteBody").textContent = copy.body;
+    if ($("confirmFinanceDeleteBtn")) $("confirmFinanceDeleteBtn").textContent = copy.confirmLabel;
+    if ($("cancelFinanceDeleteBtn")) $("cancelFinanceDeleteBtn").textContent = copy.cancelLabel;
+    $("financeDeleteModal").classList.add("open");
+  }
+
+  function closeFinanceDelete() {
+    if ($("financeDeleteModal")) $("financeDeleteModal").classList.remove("open");
+    state.finDeleteId = "";
+  }
+
+  function confirmFinanceDelete() {
+    const id = state.finDeleteId;
+    const tx = txById(id);
+    if (!id || !tx) {
+      closeFinanceDelete();
+      return toast("ไม่พบรายการ", true, true);
+    }
+    const btn = $("confirmFinanceDeleteBtn");
+    runSave(btn, function () {
+      return API.mutate("deleteTransaction", { id: id });
+    }, "บันทึกสำเร็จ ✓ ลบ " + (tx.title || "รายการ") + " แล้ว", function (result) {
+      state.data = result.data;
+      closeFinanceDelete();
+      state.preserveScroll = true;
+      render();
+    }).catch(function () {});
+  }
+
+  function bindFinanceEditForm() {
+    const body = $("financeEditBody");
+    if (!body) return;
+    body.querySelectorAll("[data-edit-type]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        syncFinanceEditDraftFromForm();
+        const nextType = btn.getAttribute("data-edit-type") === "income" ? "income" : "expense";
+        state.finEditDraft.type = nextType;
+        const cats = (state.data.categories || []).filter(function (c) { return c.type === nextType; });
+        if (!cats.some(function (c) { return c.name === state.finEditDraft.category; })) {
+          state.finEditDraft.category = cats[0] ? cats[0].name : "";
+        }
+        renderFinanceEditModal();
+      });
+    });
+    body.querySelectorAll("[data-edit-status]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        syncFinanceEditDraftFromForm();
+        state.finEditDraft.status = btn.getAttribute("data-edit-status") === "pending" ? "pending" : "settled";
+        renderFinanceEditModal();
+      });
+    });
+    body.querySelectorAll("[data-lightbox]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        openLightbox(btn.getAttribute("data-lightbox"), btn.getAttribute("data-title"));
+      });
+    });
+    if ($("editTxSlip")) $("editTxSlip").addEventListener("change", async function () {
+      try {
+        syncFinanceEditDraftFromForm();
+        const photos = await readPhotos(this);
+        state.finEditDraft.slipPhoto = photos[0] || "";
+        state.finEditDraft.clearSlip = false;
+        renderFinanceEditModal();
+      } catch (err) { toast("บันทึกไม่สำเร็จ: " + err.message, true, true); }
+    });
+    if ($("clearEditTxSlip")) $("clearEditTxSlip").addEventListener("click", function () {
+      syncFinanceEditDraftFromForm();
+      state.finEditDraft.slipPhoto = "";
+      state.finEditDraft.slipUrl = "";
+      state.finEditDraft.clearSlip = true;
+      renderFinanceEditModal();
+    });
+    if ($("cancelEditTx")) $("cancelEditTx").addEventListener("click", closeFinanceEdit);
+    if ($("saveEditTx")) $("saveEditTx").addEventListener("click", function () {
+      const payload = readFinanceEditForm();
+      if (!payload.title) return toast("กรุณาใส่ชื่อรายการ", true, true);
+      if (!(payload.amount > 0)) return toast("กรุณาใส่จำนวนเงิน", true, true);
+      const mutatePayload = {
+        id: payload.id,
+        date: payload.date,
+        siteId: payload.siteId,
+        type: payload.type,
+        category: payload.category,
+        title: payload.title,
+        counterparty: payload.counterparty,
+        accountId: payload.accountId,
+        amount: payload.amount,
+        status: payload.status,
+        note: payload.note
+      };
+      if (payload.clearSlip) mutatePayload.clearSlip = true;
+      else if (payload.slipPhoto) mutatePayload.slipPhoto = payload.slipPhoto;
+      else mutatePayload.slipUrl = payload.slipUrl;
+      runSave(this, function () {
+        return API.mutate("updateTransaction", mutatePayload);
+      }, "บันทึกสำเร็จ ✓ แก้ไข " + payload.title + " " + baht(payload.amount), function (result) {
+        state.data = result.data;
+        closeFinanceEdit();
+        state.financeTab = "ledger";
+        state.preserveScroll = true;
+        render();
+      }).catch(function () {});
+    });
   }
 
   function financeCategoriesHtml() {
@@ -2656,11 +2888,12 @@
         }, "✓ บันทึกแล้ว · ตัดยอดรายการ").catch(function () {});
       });
     });
+    $("view").querySelectorAll("[data-edit-tx]").forEach(function (btn) {
+      btn.addEventListener("click", function () { openFinanceEdit(btn.getAttribute("data-edit-tx")); });
+    });
     $("view").querySelectorAll("[data-del-tx]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        runSave(btn, function () {
-          return API.mutate("deleteTransaction", { id: btn.getAttribute("data-del-tx") });
-        }, "บันทึกสำเร็จ ✓ ลบรายการแล้ว").catch(function () {});
+        openFinanceDelete(btn.getAttribute("data-del-tx"));
       });
     });
     $("view").querySelectorAll("[data-form-type]").forEach(function (btn) {
@@ -3141,6 +3374,11 @@
     $("settingsModal").addEventListener("click", function (ev) { if (ev.target === $("settingsModal")) closeSettings(); });
     $("closeLightboxBtn").addEventListener("click", closeLightbox);
     $("lightboxModal").addEventListener("click", function (ev) { if (ev.target === $("lightboxModal")) closeLightbox(); });
+    if ($("closeFinanceEditBtn")) $("closeFinanceEditBtn").addEventListener("click", closeFinanceEdit);
+    if ($("financeEditModal")) $("financeEditModal").addEventListener("click", function (ev) { if (ev.target === $("financeEditModal")) closeFinanceEdit(); });
+    if ($("cancelFinanceDeleteBtn")) $("cancelFinanceDeleteBtn").addEventListener("click", closeFinanceDelete);
+    if ($("confirmFinanceDeleteBtn")) $("confirmFinanceDeleteBtn").addEventListener("click", confirmFinanceDelete);
+    if ($("financeDeleteModal")) $("financeDeleteModal").addEventListener("click", function (ev) { if (ev.target === $("financeDeleteModal")) closeFinanceDelete(); });
     $("saveConnBtn").addEventListener("click", async function () {
       API.saveConnection($("gasUrlInput").value, $("gasTokenInput").value);
       closeSettings();

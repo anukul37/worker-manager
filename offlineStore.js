@@ -26,6 +26,7 @@
     addSitePhase: "เพิ่มเฟสงาน",
     deleteSitePhase: "ลบเฟสงาน",
     saveTransaction: "บันทึกรายรับ–รายจ่าย",
+    updateTransaction: "แก้ไขรายการเงิน",
     updateTransactionStatus: "ตัดยอดรายการเงิน",
     deleteTransaction: "ลบรายการเงิน",
     saveCategory: "เพิ่มหมวดหมู่",
@@ -216,6 +217,7 @@
     }
     if (action === "addAdvance" && (payload.hasSlip || payload.slipPhoto)) return "เบิกเงินรายคน (มีสลิป)";
     if (action === "saveTransaction" && (payload.hasSlip || payload.slipPhoto)) return "บันทึกรายรับ–รายจ่าย (มีสลิป)";
+    if (action === "updateTransaction" && (payload.hasSlip || payload.slipPhoto)) return "แก้ไขรายการเงิน (มีสลิป)";
     return ACTION_LABELS[action] || action;
   }
 
@@ -237,6 +239,7 @@
     if (action === "updateDailyPlanStatus" && payload.id) return "plan-status:" + payload.id;
     if (action === "updateAdvanceStatus" && payload.id) return "adv-status:" + payload.id;
     if (action === "updateTransactionStatus" && payload.id) return "tx-status:" + payload.id;
+    if (action === "updateTransaction" && payload.id) return "tx-edit:" + payload.id;
     return "";
   }
 
@@ -251,7 +254,7 @@
     if (err && err.permanent) return true;
     if (isTransientError(err)) return false;
     const msg = String(err && err.message ? err.message : err || "");
-    return /กรุณา|ไม่พบ|ไม่ถูกต้อง|ไม่รู้จัก|ซ้ำ|เต็ม|ลบได้เฉพาะ|ล็อกไว้|ต้องไม่|มีหมวดหมู่/.test(msg);
+    return /กรุณา|ไม่พบ|ไม่ถูกต้อง|ไม่รู้จัก|ซ้ำ|เต็ม|ลบได้เฉพาะ|แก้ไขได้เฉพาะ|ล็อกไว้|ต้องไม่|มีหมวดหมู่/.test(msg);
   }
 
   function remapIds(value, idMap) {

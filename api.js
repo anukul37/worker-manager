@@ -893,6 +893,38 @@
       return { transaction: tx };
     }
 
+    if (action === "updateTransaction") {
+      const tx = data.transactions.find(function (t) { return t.id === payload.id; });
+      if (!tx) throw new Error("ไม่พบรายการ");
+      if (tx.source && tx.source !== "manual") throw new Error("แก้ไขได้เฉพาะรายการที่บันทึกเอง");
+      const title = String(payload.title || "").trim();
+      const amount = Number(payload.amount) || 0;
+      if (!title) throw new Error("กรุณาใส่ชื่อรายการ");
+      if (!(amount > 0)) throw new Error("กรุณาใส่จำนวนเงิน");
+      tx.date = payload.date || tx.date || todayIso();
+      if (payload.siteId != null) tx.siteId = payload.siteId;
+      tx.type = payload.type === "income" ? "income" : "expense";
+      if (payload.category != null) tx.category = payload.category;
+      tx.title = title;
+      if (payload.counterparty != null) tx.counterparty = payload.counterparty;
+      tx.accountId = payload.accountId || tx.accountId || "ACC-01";
+      tx.amount = amount;
+      tx.status = payload.status === "pending" ? "pending" : "settled";
+      if (payload.note != null) tx.note = payload.note;
+      if (payload.clearSlip) {
+        tx.slipUrl = "";
+        tx.slipId = "";
+      } else if (payload.slipPhoto) {
+        tx.slipUrl = payload.slipPhoto;
+        tx.slipId = "";
+      } else if (payload.slipUrl) {
+        tx.slipUrl = payload.slipUrl;
+      }
+      tx.source = tx.source || "manual";
+      tx.updatedAt = now;
+      return { transaction: tx };
+    }
+
     if (action === "deleteTransaction") {
       const tx = data.transactions.find(function (t) { return t.id === payload.id; });
       if (!tx) throw new Error("ไม่พบรายการ");
@@ -1255,6 +1287,21 @@
     return list;
   }
 
+  function financeDeleteConfirm(tx) {
+    tx = tx || {};
+    const title = String(tx.title || "รายการนี้").trim() || "รายการนี้";
+    const amount = Number(tx.amount) || 0;
+    const kind = tx.type === "income" ? "รายรับ" : "รายจ่าย";
+    const date = tx.date ? String(tx.date) : "";
+    return {
+      title: "ยืนยันการลบรายการ",
+      body: "ต้องการลบ" + kind + " \"" + title + "\" จำนวน " + amount.toLocaleString("th-TH") + " บาท" +
+        (date ? " วันที่ " + date : "") + " หรือไม่ การลบนี้ย้อนกลับไม่ได้",
+      confirmLabel: "ยืนยันลบ",
+      cancelLabel: "ยกเลิก"
+    };
+  }
+
   function applyDelta(data, patch) {
     data = normalizeLive(cloneData(data || {}));
     patch = patch || {};
@@ -1476,6 +1523,7 @@
     loadCachedState: loadCachedState,
     applyDelta: applyDelta,
     applyLocal: applyLocal,
+    financeDeleteConfirm: financeDeleteConfirm,
     mergeWriteResponse: mergeWriteResponse,
     normalizeLive: normalizeLive,
     wageOf: wageOf,
