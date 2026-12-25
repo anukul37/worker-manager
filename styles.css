@@ -625,15 +625,28 @@ tr:last-child td { border-bottom: 0; }
   flex: 1 1 140px;
 }
 .plan-filters .btn.on { background: var(--navy); color: #fff; border-color: var(--navy); }
-.plan-table td { white-space: nowrap; vertical-align: top; }
+.plan-table { min-width: 1180px; }
+.plan-table td, .plan-table td strong, .plan-table td .note { white-space: nowrap; vertical-align: middle; }
 .plan-table td:nth-child(6),
-.plan-table td:nth-child(8) { white-space: normal; min-width: 160px; }
+.plan-table td:nth-child(8) { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.plan-scroll-hint { display: none; }
+.plan-cards { display: none; }
+.plan-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+  background: #fff;
+}
+.plan-card + .plan-card { margin-top: 10px; }
+.plan-card-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
 .plan-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   align-items: center;
-  min-width: 220px;
+  min-width: 280px;
 }
 .plan-actions select.control,
 .plan-actions input.control {
@@ -724,6 +737,10 @@ tr:last-child td { border-bottom: 0; }
 
 .hidden { display: none !important; }
 
+@media (max-width: 1400px) {
+  .plan-scroll-hint { display: block; margin: 0 0 8px; }
+}
+
 @media (max-width: 1100px) {
   .kpi-grid, .two-col, .three-col, .site-cards { grid-template-columns: 1fr 1fr; }
   .worker-row { grid-template-columns: 1fr; }
@@ -757,8 +774,11 @@ tr:last-child td { border-bottom: 0; }
   .toast-stack { top: auto; bottom: 84px; left: 12px; right: 12px; max-width: none; }
   .finance-toolbar, .ledger-filters { grid-template-columns: 1fr; }
   .plan-filters .control, .plan-filters input.control, .plan-filters select.control { flex: 1 1 100%; width: 100%; }
-  .plan-table td { white-space: normal; }
+  .plan-table-desktop { display: none; }
+  .plan-cards { display: block; }
   .plan-actions { min-width: 0; }
+  .plan-actions select.control, .plan-actions input.control { width: 100%; min-width: 0; }
+  .plan-matrix { min-width: 760px; }
 }
 
 @media (max-width: 639px) {

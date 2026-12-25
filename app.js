@@ -1211,6 +1211,18 @@
       "</div></section>";
   }
 
+  function planActionsHtml(p) {
+    return "<div class='plan-actions'>" +
+      "<select class='control' data-plan-status='" + esc(p.id) + "'>" +
+        PLAN_STATUSES.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === p.status ? " selected" : "") + ">" + s[1] + "</option>"; }).join("") +
+      "</select>" +
+      (p.status === "delayed" ? "<input class='control plan-blocker-input' data-plan-blocker='" + esc(p.id) + "' value='" + esc(p.blockerNote || "") + "' placeholder='หมายเหตุติดปัญหา'>" : "") +
+      '<button class="btn sm" data-plan-progress="' + esc(p.id) + '" type="button">บันทึกความคืบหน้า</button>' +
+      '<button class="btn sm" data-plan-edit="' + esc(p.id) + '" type="button">แก้ไข</button>' +
+      '<button class="btn sm rose" data-plan-del="' + esc(p.id) + '" type="button">ลบ</button>' +
+    "</div>";
+  }
+
   function plansTodayHtml() {
     const rows = filteredPlans();
     const date = selectedPlanDate();
@@ -1250,15 +1262,22 @@
         "<td class='num" + (gap ? " over" : "") + "'>" + people + "</td>" +
         "<td>" + esc(p.materials || "—") + "</td>" +
         "<td><span class='status plan-" + esc(p.status) + "'>" + esc(planStatusLabel(p.status)) + "</span></td>" +
-        "<td><div class='plan-actions'>" +
-          "<select class='control' data-plan-status='" + esc(p.id) + "'>" +
-            PLAN_STATUSES.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === p.status ? " selected" : "") + ">" + s[1] + "</option>"; }).join("") +
-          "</select>" +
-          (p.status === "delayed" ? "<input class='control plan-blocker-input' data-plan-blocker='" + esc(p.id) + "' value='" + esc(p.blockerNote || "") + "' placeholder='หมายเหตุติดปัญหา'>" : "") +
-          '<button class="btn sm" data-plan-progress="' + esc(p.id) + '" type="button">บันทึกความคืบหน้า</button>' +
-          '<button class="btn sm" data-plan-edit="' + esc(p.id) + '" type="button">แก้ไข</button>' +
-          '<button class="btn sm rose" data-plan-del="' + esc(p.id) + '" type="button">ลบ</button>' +
-        "</div></td></tr>";
+        "<td>" + planActionsHtml(p) + "</td></tr>";
+    }).join("");
+    const cardRows = rows.map(function (p) {
+      const site = siteById(p.siteId);
+      const team = teamById(p.teamId);
+      const actualCount = hasAttendanceOn(p.date) ? actualWorkersOn(p.date, p.teamId) : null;
+      const people = (actualCount == null ? "—" : actualCount) + " / " + (p.plannedWorkers || 0);
+      return '<article class="plan-card" data-plan-card="' + esc(p.id) + '">' +
+        '<div class="plan-card-top"><strong>' + esc(p.taskTitle) + '</strong><span class="status plan-' + esc(p.status) + '">' + esc(planStatusLabel(p.status)) + "</span></div>" +
+        '<div class="note">' + esc(p.shift || "08:00–17:00") + " · " + esc(site ? site.name : p.siteId) + " · " + esc(team ? team.name : p.teamId) + "</div>" +
+        '<div class="note">' + esc(workTypeLabel(team ? team.workType : "")) + " · " + esc(p.phase || "ไม่ระบุเฟส") + " · คน " + people + "</div>" +
+        (p.targetNote ? '<div class="note">เป้าหมาย: ' + esc(p.targetNote) + "</div>" : "") +
+        (p.materials ? '<div class="note">วัสดุ: ' + esc(p.materials) + "</div>" : "") +
+        (p.status === "delayed" && p.blockerNote ? '<div class="note plan-blocker">' + esc(p.blockerNote) + "</div>" : "") +
+        planActionsHtml(p) +
+      "</article>";
     }).join("");
 
     return (
@@ -1279,14 +1298,16 @@
       "</div></section>" +
       '<section class="grid kpi-grid">' +
         kpiCard("รายการแผนงาน", String(rows.length), "เสร็จแล้ว " + done + " รายการ", "navy", "☰") +
-        kpiCard("คนมาจริง / คนตามแผน", (missingAtt && !state.planDateAll ? "—" : actual) + " / " + plannedWorkers, attHint, missingAtt ? "amber" : "emerald", "คน") +
+        kpiCard("คนมาจริง / คนตามแผน", (missingAtt && !state.planDateAll ? "—" : actual) + " / " + plannedWorkers, missingAtt ? attHint : ("นับคนมาจริงทั้งทีมจากเช็กชื่อ · " + attHint), missingAtt ? "amber" : "emerald", "คน") +
         kpiCard("ปิดงานเรียบร้อย", done + " · " + donePct + "%", "จากแผนที่แสดงอยู่", "emerald", "✓") +
         kpiCard("ติดปัญหา / เลื่อน", String(delayed), delayed ? "ต้องตามงานที่เลื่อน" : "ยังไม่มีรายการติดปัญหา", delayed ? "rose" : "navy", "!") +
       "</section>" +
       '<section class="card"><div class="card-head"><h2>ตารางแผนงาน' + (state.planDateAll ? "ทุกวัน" : "วันที่ " + date) + '</h2><span class="note num">' + rows.length + " รายการ</span></div>" +
-        '<div class="table-wrap"><table class="compact plan-table"><thead><tr><th>เวลา/กะ</th><th>ไซต์งาน</th><th>ทีม/โฟร์แมน</th><th>ประเภท</th><th>เฟสงาน</th><th>เป้าหมายวันนี้</th><th>คน (จริง/แผน)</th><th>วัสดุ/เครื่องจักร</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>' +
+        '<p class="note plan-scroll-hint">เลื่อนตารางไปทางขวาเพื่อดูสถานะและปุ่มจัดการ</p>' +
+        '<div class="table-wrap plan-table-desktop"><table class="compact plan-table"><thead><tr><th>เวลา/กะ</th><th>ไซต์งาน</th><th>ทีม/โฟร์แมน</th><th>ประเภท</th><th>เฟสงาน</th><th>เป้าหมายวันนี้</th><th>คน (จริง/แผน)</th><th>วัสดุ/เครื่องจักร</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>' +
           (tableRows || '<tr><td colspan="10" class="empty">ยังไม่มีแผนงานตามตัวกรองนี้ กด + วางแผนงาน เพื่อเพิ่มรายการ</td></tr>') +
-        "</tbody></table></div></section>" +
+        "</tbody></table></div>" +
+        '<div class="plan-cards">' + (cardRows || '<div class="empty">ยังไม่มีแผนงานตามตัวกรองนี้ กด + วางแผนงาน เพื่อเพิ่มรายการ</div>') + "</div></section>" +
       '<section class="card"><div class="card-head"><h2>ภาระงานตามไซต์</h2><span class="note">คนตามแผน และคนมาจริงของวันที่เลือก</span></div><div class="chart-box"><canvas id="planSiteBars"></canvas></div></section>'
     );
   }
