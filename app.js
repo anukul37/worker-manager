@@ -55,6 +55,12 @@
     payPeriod: "",
     payStart: "",
     payEnd: "",
+    payWorkerIds: [],
+    payPaidAt: "",
+    payAccountId: "",
+    payNote: "",
+    paySlip: "",
+    payVoidId: "",
     bonusTeamId: "",
     bonusQuery: "",
     bonusCategory: "travel",
@@ -888,38 +894,7 @@
   }
 
   function workerPeriodPay(worker, start, end) {
-    let days = 0;
-    let base = 0;
-    let otHours = 0;
-    let otPay = 0;
-    let wage = 0;
-    let ruleLabel = MockData.resolveOtRule(worker, otSettings()).label;
-    (state.data.attendance || []).forEach(function (a) {
-      if (a.workerId !== worker.id || a.date < start || a.date > end) return;
-      const part = workerWage(worker, a.status, a.otHours);
-      if (a.status === "present") days += 1;
-      if (a.status === "half") days += 0.5;
-      base += part.base;
-      otHours += part.otHours;
-      otPay += part.otPay;
-      wage += part.total;
-      ruleLabel = part.ruleLabel;
-    });
-    const bonus = bonusSum(worker.id, start, end);
-    const advanced = advancesInRange(worker.id, start, end);
-    const net = wage + bonus - advanced;
-    return {
-      days: days,
-      base: base,
-      otHours: otHours,
-      otPay: otPay,
-      wage: wage,
-      bonus: bonus,
-      advanced: advanced,
-      net: net,
-      ruleLabel: ruleLabel,
-      status: net > 0 ? "รอจ่าย" : (wage || bonus || advanced ? "หักครบ / ไม่มียอด" : "ไม่มีรายได้")
-    };
+    return API.workerPayrollView(state.data, worker, start, end);
   }
 
   function earnedThisPeriod(workerId) {
@@ -927,20 +902,39 @@
     if (!worker) return 0;
     const range = payPeriodRange();
     const pay = workerPeriodPay(worker, range.start, range.end);
-    return pay.wage + pay.bonus;
+    return (pay.unpaid && pay.unpaid.wage + pay.unpaid.bonus) || 0;
   }
 
   function advancedThisPeriod(workerId) {
+    const worker = workerById(workerId);
+    if (!worker) return 0;
     const range = payPeriodRange();
-    return advancesInRange(workerId, range.start, range.end);
+    const pay = workerPeriodPay(worker, range.start, range.end);
+    return (pay.unpaid && pay.unpaid.advanced) || 0;
   }
 
   function payrollToolbar() {
     return '<section class="card"><div class="subtabs">' +
-      [["summary", "สรุปจ่ายค่าแรง"], ["advances", "เบิกเงินรายคน"], ["bonuses", "เงินเพิ่มพิเศษ"]].map(function (t) {
+      [["summary", "สรุปจ่ายค่าแรง"], ["advances", "เบิกเงินรายคน"], ["bonuses", "เงินเพิ่มพิเศษ"], ["history", "ประวัติจ่ายค่าแรง"]].map(function (t) {
         return '<button class="btn sm' + (state.payrollTab === t[0] ? " on" : "") + '" data-pay-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
       }).join("") +
       "</div></section>";
+  }
+
+  function payablePayrollRows() {
+    const range = payPeriodRange();
+    return (state.data.workers || []).filter(function (w) {
+      if (w.active === false) return false;
+      if (state.payTeamId && w.teamId !== state.payTeamId) return false;
+      return true;
+    }).map(function (w) {
+      return { worker: w, team: teamById(w.teamId), pay: workerPeriodPay(w, range.start, range.end) };
+    }).filter(function (row) { return row.pay.remain > 0; });
+  }
+
+  function accountName(id) {
+    const acc = (state.data.accounts || []).find(function (a) { return a.id === id; });
+    return acc ? acc.name : (id || "—");
   }
 
   function payrollSummaryHtml() {
@@ -960,8 +954,12 @@
       acc.bonus += row.pay.bonus;
       acc.advanced += row.pay.advanced;
       acc.net += row.pay.net;
+      acc.paidNet += row.pay.paidNet;
+      acc.remain += row.pay.remain;
+      if (row.pay.remain > 0) acc.payableRemain += row.pay.remain;
       return acc;
-    }, { base: 0, otHours: 0, otPay: 0, bonus: 0, advanced: 0, net: 0 });
+    }, { base: 0, otHours: 0, otPay: 0, bonus: 0, advanced: 0, net: 0, paidNet: 0, remain: 0, payableRemain: 0 });
+    const payable = rows.filter(function (r) { return r.pay.remain > 0; });
     const maxBar = Math.max.apply(null, rows.map(function (r) { return r.pay.base + r.pay.otPay + r.pay.bonus; }).concat([1]));
     const bars = rows.filter(function (r) { return r.pay.base + r.pay.otPay + r.pay.bonus > 0; }).slice(0, 24).map(function (r) {
       const total = r.pay.base + r.pay.otPay + r.pay.bonus;
@@ -994,21 +992,30 @@
         kpiCard("ค่าแรงปกติ + OT", money(totals.base + totals.otPay), "OT " + totals.otHours + " ชม. · " + money(totals.otPay), "amber", "฿") +
         kpiCard("เงินเพิ่มพิเศษรวม", money(totals.bonus), rows.filter(function (r) { return r.pay.bonus > 0; }).length + " คนได้รับเงินเพิ่ม", "emerald", "+") +
         kpiCard("หักเงินเบิกรายคน", money(totals.advanced), "รวมรายการรออนุมัติ อนุมัติแล้ว และหักแล้ว", "rose", "−") +
-        kpiCard("ยอดสุทธิต้องจ่าย", money(totals.net), "ค่าแรง + OT + เงินเพิ่ม − เบิก", "navy", "Σ") +
+        kpiCard("ยอดสุทธิต้องจ่าย", money(totals.payableRemain), "คงเหลือที่ต้องจ่ายจริง · จ่ายแล้ว " + money(totals.paidNet), "navy", "Σ") +
       "</section>" +
+      '<section class="card"><div class="card-head"><h2>จ่ายค่าแรง / ปิดยอด</h2><span class="note">ใช้ได้แม้ยังไม่ถึงรอบบิล เช่น งานเสร็จก่อนกำหนด</span></div>' +
+        '<p class="note">ค่าแรง OT และเงินเพิ่มถูกดึงเข้ารายรับ–รายจ่ายจากเช็กชื่อและเงินเพิ่มแล้ว การกดจ่ายที่นี่เป็นการปิดยอดคนงาน จึงไม่บวกยอดรายจ่ายซ้ำ</p>' +
+        '<div class="payroll-actions" style="margin-top:10px">' +
+          '<button class="btn finance-new-btn" id="payAllPayroll" type="button"' + (payable.length ? "" : " disabled") + ">จ่ายทั้งหมด / ปิดยอดทั้งหมด (" + payable.length + " คน · " + money(payable.reduce(function (s, r) { return s + r.pay.remain; }, 0)) + ")</button>" +
+          '<button class="btn sm" data-pay-tab="history" type="button">ดูประวัติจ่ายค่าแรง</button>' +
+        "</div></section>" +
       '<section class="card"><div class="card-head"><h2>สัดส่วนค่าแรงปกติ · OT · เงินเพิ่ม</h2><span class="note">แท่งสีตามคนงาน</span></div>' +
         '<div class="pay-legend"><span><i class="pay-base"></i>ค่าแรงปกติ</span><span><i class="pay-ot"></i>OT</span><span><i class="pay-bonus"></i>เงินเพิ่ม</span></div>' +
         '<div class="pay-bars">' + (bars || '<div class="empty">ยังไม่มียอดค่าแรงในช่วงนี้</div>') + "</div></section>" +
       '<section class="card"><div class="card-head"><h2>สรุปรายคน</h2><span class="note num">' + rows.length + " คน</span></div>" +
-        '<div class="table-wrap"><table class="compact payroll-table"><thead><tr><th>คนงาน</th><th>ทีม</th><th>วันมา</th><th>ค่าแรงปกติ</th><th>OT (ชม.)</th><th>สูตร OT ที่ใช้</th><th>ค่า OT</th><th>เงินเพิ่ม</th><th>หักเบิก</th><th>จ่ายสุทธิ</th><th>สถานะ</th></tr></thead><tbody>' +
+        '<div class="table-wrap"><table class="compact payroll-table"><thead><tr><th>คนงาน</th><th>ทีม</th><th>วันมา</th><th>ค่าแรงปกติ</th><th>OT (ชม.)</th><th>สูตร OT ที่ใช้</th><th>ค่า OT</th><th>เงินเพิ่ม</th><th>หักเบิก</th><th>จ่ายสุทธิ</th><th>จ่ายแล้ว</th><th>คงเหลือ</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
           (rows.length ? rows.map(function (r) {
             return "<tr><td><strong>" + esc(r.worker.name) + "</strong><div class='note'>" + esc(r.worker.code) + "</div></td><td>" +
               esc(r.team ? r.team.name : "—") + "</td><td class='num'>" + r.pay.days + "</td><td class='num'>" + money(r.pay.base) +
               "</td><td class='num'>" + r.pay.otHours + "</td><td>" + esc(r.pay.ruleLabel) + "</td><td class='num'>" + money(r.pay.otPay) +
               "</td><td class='num'>" + money(r.pay.bonus) + "</td><td class='num'>" + money(r.pay.advanced) +
-              "</td><td class='num'><strong>" + money(r.pay.net) + "</strong></td><td><span class='status " + (r.pay.net > 0 ? "pending" : "approved") + "'>" +
-              esc(r.pay.status) + "</span></td></tr>";
-          }).join("") : '<tr><td colspan="11" class="empty">ไม่พบคนงานตามตัวกรอง</td></tr>') +
+              "</td><td class='num'><strong>" + money(r.pay.net) + "</strong></td><td class='num'>" + money(r.pay.paidNet) +
+              "</td><td class='num'><strong>" + money(r.pay.remain) + "</strong></td><td><span class='status " + (r.pay.remain > 0 ? "pending" : "approved") + "'>" +
+              esc(r.pay.status) + "</span></td><td>" +
+              (r.pay.remain > 0 ? '<button class="btn sm emerald" data-pay-worker="' + esc(r.worker.id) + '" type="button">จ่ายค่าแรง</button>' : "—") +
+              "</td></tr>";
+          }).join("") : '<tr><td colspan="14" class="empty">ไม่พบคนงานตามตัวกรอง</td></tr>') +
         "</tbody></table></div></section>"
     );
   }
@@ -1170,11 +1177,37 @@
     );
   }
 
+  function payrollHistoryHtml() {
+    const rows = (state.data.payrollPayouts || []).slice();
+    return (
+      '<section class="card"><div class="card-head"><h2>ประวัติจ่ายค่าแรง</h2><span class="note num">' + rows.length + " รายการ</span></div>" +
+        '<p class="note">รายการที่ยกเลิกจะไม่ถูกนับเป็นยอดจ่ายแล้ว และยอดรอจ่ายของคนงานจะกลับมาในช่วงวันที่เดิม</p>' +
+        '<div class="advance-list" style="margin-top:12px">' +
+          (rows.length ? rows.map(function (p) {
+            const people = (p.items || []).map(function (item) { return item.workerName || item.workerId; }).join(", ");
+            return '<article class="advance-card payroll-history-card"><div class="advance-card-top"><div><strong>' +
+              esc(p.paidAt) + " · " + money(p.totalAmount) + "</strong><div class='note'>" +
+              esc(p.periodStart) + " ถึง " + esc(p.periodEnd) + " · " + esc(accountName(p.accountId)) +
+              " · " + (p.workerCount || (p.items || []).length) + " คน</div><div class='note'>" + esc(people || "—") +
+              (p.note ? " · " + esc(p.note) : "") + "</div></div><span class='status " + (p.status === "voided" ? "rejected" : "approved") + "'>" +
+              (p.status === "voided" ? "ยกเลิกแล้ว" : "จ่ายแล้ว") +
+              "</span></div><div class='advance-card-top'><div class='note'>" +
+              (p.voidedAt ? "ยกเลิกเมื่อ " + esc(String(p.voidedAt).slice(0, 10)) : "บันทึกเมื่อ " + esc(String(p.createdAt || "").slice(0, 10))) +
+              "</div><div class='actions'>" +
+              (p.slipPhoto ? '<button class="btn sm" data-lightbox="' + esc(p.slipPhoto) + '" data-title="สลิปจ่ายค่าแรง" type="button">ดูสลิป</button>' : "") +
+              (p.status !== "voided" ? '<button class="btn sm rose" data-void-payout="' + esc(p.id) + '" type="button">ยกเลิกการจ่าย</button>' : "") +
+              "</div></div></article>";
+          }).join("") : '<div class="empty">ยังไม่มีประวัติจ่ายค่าแรง</div>') +
+        "</div></section>"
+    );
+  }
+
   function payrollHtml() {
     if (!state.payrollTab) state.payrollTab = "summary";
     let body = payrollSummaryHtml();
     if (state.payrollTab === "advances") body = advancesHtml();
     if (state.payrollTab === "bonuses") body = bonusesHtml();
+    if (state.payrollTab === "history") body = payrollHistoryHtml();
     return payrollToolbar() + body;
   }
 
@@ -1272,6 +1305,7 @@
         kpiCard("คงเหลือสุทธิ (กำไรเงินสด)", baht(income - expense), "รายรับจริง − รายจ่ายจริง", "navy", "฿") +
         kpiCard("รายการรอดำเนินการ (รอรับ / รอจ่าย)", pending.length + " · " + baht(pendingSum), "ยังไม่ตัดยอดเงินสด", "rose", "!") +
       "</section>" +
+      '<section class="card"><p class="note">ค่าแรงรายวัน OT เงินเพิ่ม และเงินเบิก ถูกดึงอัตโนมัติจากเช็กชื่อ เงินเพิ่มพิเศษ และเบิกรายคน การจ่ายค่าแรงในหน้าค่าแรงคนงานเป็นการปิดยอดคนงาน จึงไม่สร้างรายจ่ายซ้ำในหน้านี้</p></section>' +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>รายรับ vs รายจ่าย รายเดือน</h2></div><div class="chart-box"><canvas id="finMonthBars"></canvas></div></article>' +
         '<article class="card"><div class="card-head"><h2>สัดส่วนรายจ่ายตามหมวด</h2></div><div class="chart-box"><canvas id="finExpenseDonut"></canvas></div></article>' +
@@ -2722,9 +2756,106 @@
       if ($("payPeriod")) $("payPeriod").addEventListener("change", function () { state.payPeriod = this.value; render(); });
       if ($("payStart")) $("payStart").addEventListener("change", function () { state.payStart = this.value; render(); });
       if ($("payEnd")) $("payEnd").addEventListener("change", function () { state.payEnd = this.value; render(); });
+      if ($("payAllPayroll")) $("payAllPayroll").addEventListener("click", function () {
+        openPayrollPayModal(payablePayrollRows().map(function (row) { return row.worker.id; }));
+      });
+      $("view").querySelectorAll("[data-pay-worker]").forEach(function (btn) {
+        btn.addEventListener("click", function () { openPayrollPayModal([btn.getAttribute("data-pay-worker")]); });
+      });
     }
     if (state.payrollTab === "advances") bindAdvances();
     if (state.payrollTab === "bonuses") bindBonuses();
+    if (state.payrollTab === "history") {
+      $("view").querySelectorAll("[data-void-payout]").forEach(function (btn) {
+        btn.addEventListener("click", function () { openPayrollVoidModal(btn.getAttribute("data-void-payout")); });
+      });
+    }
+  }
+
+  function payrollPaySelection() {
+    const range = payPeriodRange();
+    return (state.payWorkerIds || []).map(function (id) {
+      const worker = workerById(id);
+      if (!worker) return null;
+      return { worker: worker, pay: workerPeriodPay(worker, range.start, range.end) };
+    }).filter(function (row) { return row && row.pay.remain > 0; });
+  }
+
+  function renderPayrollPayModal() {
+    const range = payPeriodRange();
+    const rows = payrollPaySelection();
+    const total = rows.reduce(function (s, row) { return s + row.pay.remain; }, 0);
+    if ($("payrollPayRange")) {
+      $("payrollPayRange").textContent = "ปิดยอดช่วง " + range.start + " ถึง " + range.end + " · " + range.label;
+    }
+    if ($("payrollPaySummary")) {
+      $("payrollPaySummary").innerHTML = "จ่าย <b>" + rows.length + " คน</b> · รวม <b class='num'>" + money(total) + "</b>";
+    }
+    if ($("payrollPayPeople")) {
+      $("payrollPayPeople").innerHTML = rows.length ? rows.map(function (row) {
+        return "<div>" + esc(row.worker.name) + " · คงเหลือ " + money(row.pay.remain) + "</div>";
+      }).join("") : "<div>ไม่มียอดรอจ่ายในช่วงนี้</div>";
+    }
+    if ($("payrollAccount")) {
+      const accounts = (state.data.accounts || []).filter(function (a) { return a.active !== false; });
+      if (!state.payAccountId) state.payAccountId = (accounts[0] && accounts[0].id) || "ACC-02";
+      $("payrollAccount").innerHTML = accounts.map(function (a) {
+        return '<option value="' + esc(a.id) + '"' + (a.id === state.payAccountId ? " selected" : "") + ">" + esc(a.name) + "</option>";
+      }).join("");
+    }
+    if ($("payrollPaidAt") && !$("payrollPaidAt").value) $("payrollPaidAt").value = state.payPaidAt || today();
+    if ($("payrollSlipPreview")) {
+      $("payrollSlipPreview").innerHTML = state.paySlip
+        ? '<button type="button" data-lightbox="' + esc(state.paySlip) + '" data-title="สลิปจ่ายค่าแรง"><img src="' + esc(state.paySlip) + '" alt="สลิป"></button>'
+        : "";
+      $("payrollSlipPreview").querySelectorAll("[data-lightbox]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          openLightbox(btn.getAttribute("data-lightbox"), btn.getAttribute("data-title"));
+        });
+      });
+    }
+  }
+
+  function openPayrollPayModal(workerIds) {
+    const ids = (workerIds || []).filter(Boolean);
+    if (!ids.length) return toast("ไม่มียอดรอจ่ายในช่วงนี้", true, true);
+    state.payWorkerIds = ids;
+    state.payPaidAt = today();
+    state.payNote = "";
+    state.paySlip = "";
+    if ($("payrollPaidAt")) $("payrollPaidAt").value = state.payPaidAt;
+    if ($("payrollNote")) $("payrollNote").value = "";
+    if ($("payrollSlip")) $("payrollSlip").value = "";
+    if ($("confirmPayrollPayBtn")) {
+      $("confirmPayrollPayBtn").textContent = "ยืนยันจ่ายค่าแรง";
+      $("confirmPayrollPayBtn").disabled = false;
+      $("confirmPayrollPayBtn").classList.remove("is-saved", "is-saving");
+    }
+    renderPayrollPayModal();
+    $("payrollPayModal").classList.add("open");
+  }
+
+  function closePayrollPayModal() {
+    $("payrollPayModal").classList.remove("open");
+  }
+
+  function openPayrollVoidModal(id) {
+    const payout = (state.data.payrollPayouts || []).find(function (p) { return p.id === id; });
+    if (!payout) return toast("ไม่พบรายการจ่ายค่าแรง", true, true);
+    state.payVoidId = id;
+    $("payrollVoidBody").textContent = "ต้องการยกเลิกการจ่ายวันที่ " + payout.paidAt + " ยอด " + money(payout.totalAmount) +
+      " ของ " + (payout.workerCount || (payout.items || []).length) + " คน หรือไม่ ยอดรอจ่ายจะกลับมา และรายการเบิกที่หักไปจะคืนสถานะเดิม";
+    if ($("confirmPayrollVoidBtn")) {
+      $("confirmPayrollVoidBtn").textContent = "ยืนยันยกเลิกการจ่าย";
+      $("confirmPayrollVoidBtn").disabled = false;
+      $("confirmPayrollVoidBtn").classList.remove("is-saved", "is-saving");
+    }
+    $("payrollVoidModal").classList.add("open");
+  }
+
+  function closePayrollVoidModal() {
+    $("payrollVoidModal").classList.remove("open");
+    state.payVoidId = "";
   }
 
   function bindBonuses() {
@@ -3379,6 +3510,60 @@
     if ($("cancelFinanceDeleteBtn")) $("cancelFinanceDeleteBtn").addEventListener("click", closeFinanceDelete);
     if ($("confirmFinanceDeleteBtn")) $("confirmFinanceDeleteBtn").addEventListener("click", confirmFinanceDelete);
     if ($("financeDeleteModal")) $("financeDeleteModal").addEventListener("click", function (ev) { if (ev.target === $("financeDeleteModal")) closeFinanceDelete(); });
+    if ($("closePayrollPayBtn")) $("closePayrollPayBtn").addEventListener("click", closePayrollPayModal);
+    if ($("cancelPayrollPayBtn")) $("cancelPayrollPayBtn").addEventListener("click", closePayrollPayModal);
+    if ($("payrollPayModal")) $("payrollPayModal").addEventListener("click", function (ev) { if (ev.target === $("payrollPayModal")) closePayrollPayModal(); });
+    if ($("payrollAccount")) $("payrollAccount").addEventListener("change", function () { state.payAccountId = this.value; });
+    if ($("payrollPaidAt")) $("payrollPaidAt").addEventListener("change", function () { state.payPaidAt = this.value; });
+    if ($("payrollNote")) $("payrollNote").addEventListener("input", function () { state.payNote = this.value; });
+    if ($("payrollSlip")) $("payrollSlip").addEventListener("change", async function () {
+      try {
+        const photos = await readPhotos(this);
+        state.paySlip = photos[0] || "";
+        renderPayrollPayModal();
+      } catch (err) { toast(err.message, true, true); }
+    });
+    if ($("confirmPayrollPayBtn")) $("confirmPayrollPayBtn").addEventListener("click", function () {
+      const rows = payrollPaySelection();
+      if (!rows.length) return toast("ไม่มียอดรอจ่ายในช่วงนี้", true, true);
+      const range = payPeriodRange();
+      const paidAt = ($("payrollPaidAt") && $("payrollPaidAt").value) || today();
+      const accountId = ($("payrollAccount") && $("payrollAccount").value) || state.payAccountId || "ACC-02";
+      const note = ($("payrollNote") && $("payrollNote").value.trim()) || "";
+      const btn = this;
+      runSave(btn, function () {
+        return API.mutate("savePayrollPayout", {
+          paidAt: paidAt,
+          periodStart: range.start,
+          periodEnd: range.end,
+          accountId: accountId,
+          note: note,
+          slipPhoto: state.paySlip,
+          workerIds: rows.map(function (row) { return row.worker.id; })
+        });
+      }, "บันทึกสำเร็จ ✓ จ่ายค่าแรง " + rows.length + " คน", function (result) {
+        state.data = result.data;
+        state.paySlip = "";
+        state.payNote = "";
+        state.payWorkerIds = [];
+        closePayrollPayModal();
+        render();
+      }).catch(function () {});
+    });
+    if ($("cancelPayrollVoidBtn")) $("cancelPayrollVoidBtn").addEventListener("click", closePayrollVoidModal);
+    if ($("payrollVoidModal")) $("payrollVoidModal").addEventListener("click", function (ev) { if (ev.target === $("payrollVoidModal")) closePayrollVoidModal(); });
+    if ($("confirmPayrollVoidBtn")) $("confirmPayrollVoidBtn").addEventListener("click", function () {
+      const id = state.payVoidId;
+      if (!id) return closePayrollVoidModal();
+      const btn = this;
+      runSave(btn, function () {
+        return API.mutate("voidPayrollPayout", { id: id });
+      }, "บันทึกสำเร็จ ✓ ยกเลิกการจ่ายค่าแรงแล้ว", function (result) {
+        state.data = result.data;
+        closePayrollVoidModal();
+        render();
+      }).catch(function () {});
+    });
     $("saveConnBtn").addEventListener("click", async function () {
       API.saveConnection($("gasUrlInput").value, $("gasTokenInput").value);
       closeSettings();

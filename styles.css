@@ -912,7 +912,36 @@ tr:last-child td { border-bottom: 0; }
   box-shadow: 0 1px 0 var(--line);
 }
 .advance-list { max-height: 640px; overflow: auto; }
-.payroll-table { min-width: 1080px; }
+.payroll-table { min-width: 1280px; }
+.payroll-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.payroll-actions .btn { white-space: normal; line-height: 1.35; text-align: center; }
+.payroll-pay-summary {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+  font-size: 13.5px;
+}
+.payroll-history-card + .payroll-history-card { margin-top: 10px; }
+#payrollPayPeople {
+  max-height: 180px;
+  overflow: auto;
+  margin-top: 10px;
+}
+.payroll-pay-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+  overflow: hidden;
+}
+.payroll-pay-body {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.payroll-pay-dialog .actions {
+  flex-shrink: 0;
+}
 
 .preview-lines {
   background: var(--soft);
@@ -996,6 +1025,10 @@ tr:last-child td { border-bottom: 0; }
   }
   .save-bar, .bonus-save-bar { flex-direction: column-reverse; align-items: stretch; }
   .save-bar .btn, .bonus-save-bar .btn { width: 100%; }
+  .payroll-actions { flex-direction: column; align-items: stretch; }
+  .payroll-actions .btn { width: 100%; min-height: 48px; }
+  #payrollPayModal .actions { flex-direction: column-reverse; align-items: stretch; }
+  #payrollPayModal .actions .btn { width: 100%; }
   .bonus-toolbar { grid-template-columns: 1fr; gap: 8px; }
   .bonus-toolbar .field { gap: 4px; }
   .bonus-toolbar .field input, .bonus-toolbar .field select { padding: 8px 10px; }

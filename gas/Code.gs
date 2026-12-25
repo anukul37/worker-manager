@@ -43,6 +43,7 @@ var SHEETS = {
   Accounts: ["id", "name", "type", "openingBalance", "active", "createdAt"],
   DailyPlans: ["id", "date", "siteId", "teamId", "phase", "shift", "taskTitle", "targetNote", "plannedWorkers", "materials", "status", "blockerNote", "createdAt", "updatedAt"],
   Bonuses: ["id", "date", "workerId", "siteId", "category", "amount", "reason", "createdAt"],
+  PayrollPayouts: ["id", "paidAt", "periodStart", "periodEnd", "accountId", "note", "slipUrl", "slipId", "status", "totalAmount", "workerCount", "itemsJson", "createdAt", "updatedAt", "voidedAt"],
   Meta: ["key", "value"]
 };
 
@@ -77,7 +78,8 @@ var COLLECTION_SHEETS = {
   transactions: "Transactions",
   categories: "Categories",
   accounts: "Accounts",
-  dailyPlans: "DailyPlans"
+  dailyPlans: "DailyPlans",
+  payrollPayouts: "PayrollPayouts"
 };
 
 var _ctx = null;
@@ -492,6 +494,8 @@ function dispatchWrite_(action, req) {
   if (action === "saveWorkerRatesBatch") return saveWorkerRatesBatch_(req);
   if (action === "saveBonusesBatch") return saveBonusesBatch_(req);
   if (action === "deleteBonus") return deleteBonus_(req);
+  if (action === "savePayrollPayout") return savePayrollPayout_(req);
+  if (action === "voidPayrollPayout") return voidPayrollPayout_(req);
   throw new Error("ไม่รู้จักคำสั่ง " + action);
 }
 
@@ -535,6 +539,29 @@ function mapBonus_(r) {
     amount: num_(r.amount),
     reason: r.reason || "",
     createdAt: r.createdAt || ""
+  };
+}
+
+function mapPayrollPayout_(r) {
+  var items = parseJson_(r.itemsJson, []);
+  if (!Array.isArray(items)) items = [];
+  return {
+    id: r.id,
+    paidAt: dateOnly_(r.paidAt),
+    periodStart: dateOnly_(r.periodStart),
+    periodEnd: dateOnly_(r.periodEnd),
+    accountId: r.accountId || "ACC-02",
+    note: r.note || "",
+    slipPhoto: r.slipUrl || "",
+    slipUrl: r.slipUrl || "",
+    slipId: r.slipId || "",
+    status: r.status === "voided" ? "voided" : "paid",
+    totalAmount: num_(r.totalAmount),
+    workerCount: num_(r.workerCount) || items.length,
+    items: items,
+    createdAt: r.createdAt || "",
+    updatedAt: r.updatedAt || "",
+    voidedAt: r.voidedAt || ""
   };
 }
 
@@ -624,7 +651,7 @@ function mapAccount_(r) {
 function mappedCollection_(collection) {
   var sheetName = COLLECTION_SHEETS[collection];
   if (!sheetName) return [];
-  var rows = collection === "transactions" || collection === "categories" || collection === "accounts" || collection === "dailyPlans" || collection === "bonuses"
+  var rows = collection === "transactions" || collection === "categories" || collection === "accounts" || collection === "dailyPlans" || collection === "bonuses" || collection === "payrollPayouts"
     ? readSheetSafe_(sheetName)
     : readSheet_(sheetName);
   if (collection === "sites") return rows.map(mapSite_);
@@ -642,6 +669,7 @@ function mappedCollection_(collection) {
   if (collection === "accounts") return rows.map(mapAccount_);
   if (collection === "dailyPlans") return rows.map(mapDailyPlan_);
   if (collection === "bonuses") return rows.map(mapBonus_);
+  if (collection === "payrollPayouts") return rows.map(mapPayrollPayout_);
   return rows;
 }
 
@@ -663,6 +691,7 @@ function getAllData_() {
     accounts: mappedCollection_("accounts"),
     dailyPlans: mappedCollection_("dailyPlans"),
     bonuses: mappedCollection_("bonuses"),
+    payrollPayouts: mappedCollection_("payrollPayouts"),
     otSettings: getOtSettings_(),
     workTypes: getWorkTypes_(),
     confirmations: parseJson_(getMeta_("confirmations"), {}),
@@ -758,6 +787,8 @@ function touchResultIds_(action, result) {
   (result.ids || []).forEach(function (id) {
     if (action === "saveBonusesBatch") touch_("bonuses", id);
   });
+  if (result.payout && result.payout.id) touch_("payrollPayouts", result.payout.id);
+  if ((action === "savePayrollPayout" || action === "voidPayrollPayout") && result.id) touch_("payrollPayouts", result.id);
   (result.workerIds || []).forEach(function (id) { touch_("workers", id); });
 }
 
@@ -1432,6 +1463,9 @@ function ensurePayrollSchema_() {
   var bonuses = (_ctx && _ctx.sheets.Bonuses) || ss.getSheetByName("Bonuses") || ss.insertSheet("Bonuses");
   if (_ctx) _ctx.sheets.Bonuses = bonuses;
   ensureHeader_(bonuses, SHEETS.Bonuses);
+  var payouts = (_ctx && _ctx.sheets.PayrollPayouts) || ss.getSheetByName("PayrollPayouts") || ss.insertSheet("PayrollPayouts");
+  if (_ctx) _ctx.sheets.PayrollPayouts = payouts;
+  ensureHeader_(payouts, SHEETS.PayrollPayouts);
   if (!getMeta_("otSettings")) {
     setMeta_("otSettings", JSON.stringify(DEFAULT_OT_SETTINGS));
   }
@@ -1766,6 +1800,233 @@ function deleteBonus_(req) {
     }
   }
   throw new Error("ไม่พบรายการเงินเพิ่ม");
+}
+
+function payrollPayoutItems_(payout) {
+  if (!payout) return [];
+  if (Array.isArray(payout.items)) return payout.items;
+  var items = parseJson_(payout.itemsJson, []);
+  return Array.isArray(items) ? items : [];
+}
+
+function isPayrollDateSettled_(workerId, date) {
+  if (!workerId || !date) return false;
+  var found = false;
+  readSheetSafe_("PayrollPayouts").forEach(function (row) {
+    if (found) return;
+    var payout = mapPayrollPayout_(row);
+    if (payout.status === "voided") return;
+    if (date < payout.periodStart || date > payout.periodEnd) return;
+    payrollPayoutItems_(payout).forEach(function (item) {
+      if (String(item.workerId) === String(workerId)) found = true;
+    });
+  });
+  return found;
+}
+
+function dateMatchesPayMode_(date, start, end, mode, workerId) {
+  if (!date || date < start || date > end) return false;
+  if (!mode || mode === "all") return true;
+  var settled = isPayrollDateSettled_(workerId, date);
+  if (mode === "unpaid") return !settled;
+  if (mode === "paid") return settled;
+  return true;
+}
+
+function workerPeriodPay_(worker, start, end, mode) {
+  var settings = getOtSettings_();
+  var days = 0;
+  var wage = 0;
+  readSheet_("Attendance").forEach(function (a) {
+    if (String(a.workerId) !== String(worker.id)) return;
+    var day = dateOnly_(a.date);
+    if (!dateMatchesPayMode_(day, start, end, mode, worker.id)) return;
+    var part = wageBreakdown_(worker.dailyRate, a.status, a.otHours, worker, settings);
+    if (a.status === "present") days += 1;
+    if (a.status === "half") days += 0.5;
+    wage += part.total;
+  });
+  var bonus = 0;
+  readSheetSafe_("Bonuses").forEach(function (b) {
+    if (String(b.workerId) !== String(worker.id)) return;
+    if (!dateMatchesPayMode_(dateOnly_(b.date), start, end, mode, worker.id)) return;
+    bonus += num_(b.amount);
+  });
+  var advanced = 0;
+  readSheet_("Advances").forEach(function (a) {
+    if (String(a.workerId) !== String(worker.id)) return;
+    if (a.status !== "approved" && a.status !== "deducted" && a.status !== "pending") return;
+    var day = dateOnly_(a.createdAt);
+    if (!dateMatchesPayMode_(day, start, end, mode, worker.id)) return;
+    advanced += num_(a.amount);
+  });
+  return {
+    days: days,
+    wage: wage,
+    bonus: bonus,
+    advanced: advanced,
+    net: wage + bonus - advanced
+  };
+}
+
+function payrollPayoutToRow_(p) {
+  return [
+    p.id,
+    p.paidAt,
+    p.periodStart,
+    p.periodEnd,
+    p.accountId || "ACC-02",
+    p.note || "",
+    p.slipUrl || "",
+    p.slipId || "",
+    p.status || "paid",
+    num_(p.totalAmount),
+    num_(p.workerCount),
+    JSON.stringify(p.items || []),
+    p.createdAt || "",
+    p.updatedAt || "",
+    p.voidedAt || ""
+  ];
+}
+
+function savePayrollPayout_(req) {
+  ensurePayrollSchema_();
+  var periodStart = dateOnly_(req.periodStart);
+  var periodEnd = dateOnly_(req.periodEnd);
+  var paidAt = dateOnly_(req.paidAt || today_());
+  if (!periodStart || !periodEnd) throw new Error("กรุณาเลือกช่วงวันที่ที่ปิดยอด");
+  if (periodStart > periodEnd) throw new Error("วันที่เริ่มต้นต้องไม่หลังวันที่สิ้นสุด");
+  if (!paidAt) throw new Error("กรุณาเลือกวันที่จ่าย");
+  var existingId = String(req.id || "").trim();
+  if (existingId && findRowIndexById_("PayrollPayouts", existingId) >= 0) {
+    return { id: existingId, duplicate: true };
+  }
+  var workerIds = req.workerIds || [];
+  if (!workerIds.length) throw new Error("ยังไม่มีคนงานที่ต้องจ่ายค่าแรง");
+  var workers = {};
+  readSheet_("Workers").forEach(function (w) { workers[String(w.id)] = mapWorker_(w); });
+  var items = [];
+  var now = new Date().toISOString();
+  workerIds.forEach(function (workerId) {
+    var worker = workers[String(workerId)];
+    if (!worker) throw new Error("ไม่พบคนงาน " + workerId);
+    var unpaid = workerPeriodPay_(worker, periodStart, periodEnd, "unpaid");
+    if (!(unpaid.net > 0)) return;
+    var advances = [];
+    var values = sheetValues_("Advances");
+    for (var i = 1; i < values.length; i++) {
+      if (String(values[i][1]) !== String(worker.id)) continue;
+      var status = String(values[i][7] || "");
+      if (status !== "approved") continue;
+      var day = dateOnly_(values[i][9]);
+      if (!dateMatchesPayMode_(day, periodStart, periodEnd, "unpaid", worker.id)) continue;
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Advances.length) rowValues.push("");
+      advances.push({ id: rowValues[0], prevStatus: status });
+      rowValues[7] = "deducted";
+      rowValues[10] = now;
+      writeRow_("Advances", i + 1, rowValues);
+      touch_("advances", rowValues[0]);
+      upsertAdvanceTransaction_(rowValues[0]);
+    }
+    items.push({
+      workerId: worker.id,
+      workerName: worker.name,
+      teamId: worker.teamId || "",
+      days: unpaid.days,
+      wage: unpaid.wage,
+      bonus: unpaid.bonus,
+      advanced: unpaid.advanced,
+      net: unpaid.net,
+      advances: advances
+    });
+  });
+  if (!items.length) throw new Error("ไม่มียอดรอจ่ายในช่วงนี้");
+  var slip = { url: "", id: "" };
+  if (req.slipPhoto) {
+    var saved = savePhotos_([req.slipPhoto], "Slips");
+    slip.url = saved.urls[0] || "";
+    slip.id = saved.ids[0] || "";
+  }
+  var payout = {
+    id: existingId || uid_("PP"),
+    paidAt: paidAt,
+    periodStart: periodStart,
+    periodEnd: periodEnd,
+    accountId: req.accountId || "ACC-02",
+    note: String(req.note || "").trim(),
+    slipUrl: slip.url,
+    slipId: slip.id,
+    status: "paid",
+    totalAmount: items.reduce(function (s, item) { return s + num_(item.net); }, 0),
+    workerCount: items.length,
+    items: items,
+    createdAt: now,
+    updatedAt: now,
+    voidedAt: ""
+  };
+  appendRows_("PayrollPayouts", [payrollPayoutToRow_(payout)]);
+  touch_("payrollPayouts", payout.id);
+  return { id: payout.id, payout: mapPayrollPayout_(payrollPayoutToRowObject_(payout)) };
+}
+
+function payrollPayoutToRowObject_(p) {
+  return {
+    id: p.id,
+    paidAt: p.paidAt,
+    periodStart: p.periodStart,
+    periodEnd: p.periodEnd,
+    accountId: p.accountId,
+    note: p.note,
+    slipUrl: p.slipUrl,
+    slipId: p.slipId,
+    status: p.status,
+    totalAmount: p.totalAmount,
+    workerCount: p.workerCount,
+    itemsJson: JSON.stringify(p.items || []),
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+    voidedAt: p.voidedAt
+  };
+}
+
+function voidPayrollPayout_(req) {
+  ensurePayrollSchema_();
+  var values = sheetValues_("PayrollPayouts");
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) !== String(req.id)) continue;
+    var payout = mapPayrollPayout_(rowsFromValues_([values[0], values[i]])[0]);
+    if (payout.status === "voided") return { id: payout.id, payout: payout };
+    var now = new Date().toISOString();
+    payrollPayoutItems_(payout).forEach(function (item) {
+      (item.advances || []).forEach(function (ref) {
+        var advValues = sheetValues_("Advances");
+        for (var j = 1; j < advValues.length; j++) {
+          if (String(advValues[j][0]) !== String(ref.id)) continue;
+          if (String(advValues[j][7]) !== "deducted") continue;
+          var rowValues = advValues[j].slice();
+          while (rowValues.length < SHEETS.Advances.length) rowValues.push("");
+          rowValues[7] = ref.prevStatus || "approved";
+          rowValues[10] = now;
+          writeRow_("Advances", j + 1, rowValues);
+          touch_("advances", ref.id);
+          upsertAdvanceTransaction_(ref.id);
+        }
+      });
+    });
+    var rowValues = values[i].slice();
+    while (rowValues.length < SHEETS.PayrollPayouts.length) rowValues.push("");
+    rowValues[8] = "voided";
+    rowValues[13] = now;
+    rowValues[14] = now;
+    writeRow_("PayrollPayouts", i + 1, rowValues);
+    touch_("payrollPayouts", payout.id);
+    payout.status = "voided";
+    payout.updatedAt = now;
+    payout.voidedAt = now;
+    return { id: payout.id, payout: payout };
+  }
+  throw new Error("ไม่พบรายการจ่ายค่าแรง");
 }
 
 function copyDailyPlans_(req) {

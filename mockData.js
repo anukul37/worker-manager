@@ -747,6 +747,7 @@
       categories: finance.categories,
       accounts: finance.accounts,
       dailyPlans: dailyPlans,
+      payrollPayouts: [],
       workTypes: DEFAULT_WORK_TYPES.map(cloneWorkType),
       nextWorkerSeq: seq,
       seededAt: new Date().toISOString()

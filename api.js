@@ -13,12 +13,14 @@
   const DEFAULT_PHASES = ["งานดิน/ฐานราก", "โครงสร้าง ค.ส.ล.", "ก่ออิฐ/ฉาบปูน", "กระเบื้อง/สถาปัตย์", "ระบบไฟ/ประปา"];
   const COLLECTION_KEYS = [
     "sites", "teams", "workers", "attendance", "contracts", "milestones", "variations",
-    "progressLogs", "advances", "bonuses", "teamLogs", "transactions", "categories", "accounts", "dailyPlans"
+    "progressLogs", "advances", "bonuses", "teamLogs", "transactions", "categories", "accounts", "dailyPlans",
+    "payrollPayouts"
   ];
   const PREPEND_KEYS = {
     transactions: true,
     advances: true,
     bonuses: true,
+    payrollPayouts: true,
     progressLogs: true,
     teamLogs: true,
     dailyPlans: true,
@@ -53,6 +55,10 @@
     (copy.progressLogs || []).forEach(function (row) { row.photos = stripValue(row.photos || []); });
     (copy.teamLogs || []).forEach(function (row) { row.photos = stripValue(row.photos || []); });
     (copy.advances || []).forEach(function (row) { row.slipPhoto = stripValue(row.slipPhoto || ""); });
+    (copy.payrollPayouts || []).forEach(function (row) {
+      row.slipPhoto = stripValue(row.slipPhoto || "");
+      if (row.slipUrl && String(row.slipUrl).indexOf("data:") === 0) row.slipUrl = "";
+    });
     (copy.transactions || []).forEach(function (row) {
       if (row.slipUrl && String(row.slipUrl).indexOf("data:") === 0) row.slipUrl = "";
     });
@@ -204,6 +210,7 @@
     data.categories = data.categories && data.categories.length ? data.categories : (global.MockData.defaultCategories ? global.MockData.defaultCategories() : []);
     data.accounts = data.accounts && data.accounts.length ? data.accounts : (global.MockData.defaultAccounts ? global.MockData.defaultAccounts() : []);
     data.dailyPlans = data.dailyPlans || [];
+    data.payrollPayouts = (data.payrollPayouts || []).map(normalizePayrollPayout);
     data.workTypes = workTypesOf(data);
     return data;
   }
@@ -215,7 +222,7 @@
         const parsed = JSON.parse(raw);
         if (parsed && parsed.workers && parsed.workers.length) {
           const shaped = ensureShape(parsed);
-          if (!parsed.transactions || !parsed.categories || !parsed.accounts || !parsed.dailyPlans || !parsed.bonuses || !parsed.otSettings || !parsed.workTypes) {
+          if (!parsed.transactions || !parsed.categories || !parsed.accounts || !parsed.dailyPlans || !parsed.bonuses || !parsed.otSettings || !parsed.workTypes || !parsed.payrollPayouts) {
             const seed = global.MockData.createSeed();
             if (!parsed.transactions) shaped.transactions = seed.transactions || [];
             if (!parsed.categories) shaped.categories = seed.categories || [];
@@ -224,6 +231,7 @@
             if (!parsed.bonuses) shaped.bonuses = seed.bonuses || [];
             if (!parsed.otSettings) shaped.otSettings = seed.otSettings || global.MockData.defaultOtSettings();
             if (!parsed.workTypes) shaped.workTypes = workTypesOf(shaped);
+            if (!parsed.payrollPayouts) shaped.payrollPayouts = seed.payrollPayouts || [];
             saveDemo(shaped);
           }
           return shaped;
@@ -273,6 +281,143 @@
   function wageBreakdown(rate, status, ot, worker, settings) {
     if (global.MockData.wageBreakdown) return global.MockData.wageBreakdown(rate, status, ot, worker, settings);
     return { base: 0, otHours: Number(ot) || 0, otPay: 0, hourly: 0, total: wageOf(rate, status, ot, worker, settings), ruleLabel: "" };
+  }
+
+  function payoutItemsOf(payout) {
+    if (!payout) return [];
+    if (Array.isArray(payout.items)) return payout.items;
+    if (typeof payout.itemsJson === "string" && payout.itemsJson) {
+      try { return JSON.parse(payout.itemsJson); } catch (err) { return []; }
+    }
+    return [];
+  }
+
+  function normalizePayrollPayout(row) {
+    row = Object.assign({}, row || {});
+    row.paidAt = String(row.paidAt || row.date || "").slice(0, 10);
+    row.periodStart = String(row.periodStart || "").slice(0, 10);
+    row.periodEnd = String(row.periodEnd || "").slice(0, 10);
+    row.accountId = row.accountId || "ACC-02";
+    row.note = row.note || "";
+    row.slipPhoto = row.slipPhoto || row.slipUrl || "";
+    row.slipId = row.slipId || "";
+    row.status = row.status === "voided" ? "voided" : "paid";
+    row.items = payoutItemsOf(row).map(function (item) {
+      return {
+        workerId: item.workerId,
+        workerName: item.workerName || "",
+        teamId: item.teamId || "",
+        days: Number(item.days) || 0,
+        wage: Number(item.wage) || 0,
+        bonus: Number(item.bonus) || 0,
+        advanced: Number(item.advanced) || 0,
+        net: Number(item.net) || 0,
+        advances: Array.isArray(item.advances) ? item.advances : []
+      };
+    });
+    row.totalAmount = Number(row.totalAmount) || row.items.reduce(function (s, item) { return s + (Number(item.net) || 0); }, 0);
+    row.workerCount = Number(row.workerCount) || row.items.length;
+    row.createdAt = row.createdAt || "";
+    row.updatedAt = row.updatedAt || "";
+    row.voidedAt = row.voidedAt || "";
+    return row;
+  }
+
+  function activePayrollPayouts(data) {
+    return (data.payrollPayouts || []).filter(function (p) { return p && p.status !== "voided"; });
+  }
+
+  function isPayrollDateSettled(data, workerId, date) {
+    if (!workerId || !date) return false;
+    return activePayrollPayouts(data).some(function (payout) {
+      if (date < payout.periodStart || date > payout.periodEnd) return false;
+      return payoutItemsOf(payout).some(function (item) { return String(item.workerId) === String(workerId); });
+    });
+  }
+
+  function dateMatchesPayMode(date, start, end, mode, data, workerId) {
+    if (!date || date < start || date > end) return false;
+    if (!mode || mode === "all") return true;
+    const settled = isPayrollDateSettled(data, workerId, date);
+    if (mode === "unpaid") return !settled;
+    if (mode === "paid") return settled;
+    return true;
+  }
+
+  function workerPeriodPay(data, worker, start, end, mode) {
+    const settings = otSettingsOf(data);
+    let days = 0;
+    let base = 0;
+    let otHours = 0;
+    let otPay = 0;
+    let wage = 0;
+    let ruleLabel = global.MockData.resolveOtRule
+      ? global.MockData.resolveOtRule(worker, settings).label
+      : "";
+    (data.attendance || []).forEach(function (a) {
+      if (a.workerId !== worker.id) return;
+      if (!dateMatchesPayMode(a.date, start, end, mode, data, worker.id)) return;
+      const part = wageBreakdown(worker.dailyRate, a.status, a.otHours, worker, settings);
+      if (a.status === "present") days += 1;
+      if (a.status === "half") days += 0.5;
+      base += part.base;
+      otHours += part.otHours;
+      otPay += part.otPay;
+      wage += part.total;
+      ruleLabel = part.ruleLabel || ruleLabel;
+    });
+    const bonus = (data.bonuses || []).filter(function (b) {
+      return b.workerId === worker.id && dateMatchesPayMode(b.date, start, end, mode, data, worker.id);
+    }).reduce(function (s, b) { return s + (Number(b.amount) || 0); }, 0);
+    const advanced = (data.advances || []).filter(function (a) {
+      const day = String(a.createdAt || "").slice(0, 10);
+      return a.workerId === worker.id &&
+        (a.status === "approved" || a.status === "deducted" || a.status === "pending") &&
+        dateMatchesPayMode(day, start, end, mode, data, worker.id);
+    }).reduce(function (s, a) { return s + (Number(a.amount) || 0); }, 0);
+    return {
+      days: days,
+      base: base,
+      otHours: otHours,
+      otPay: otPay,
+      wage: wage,
+      bonus: bonus,
+      advanced: advanced,
+      net: wage + bonus - advanced,
+      ruleLabel: ruleLabel
+    };
+  }
+
+  function workerPayrollView(data, worker, start, end) {
+    const full = workerPeriodPay(data, worker, start, end, "all");
+    const unpaid = workerPeriodPay(data, worker, start, end, "unpaid");
+    const paid = workerPeriodPay(data, worker, start, end, "paid");
+    let status = "ไม่มีรายได้";
+    if (unpaid.net > 0) status = "รอจ่าย";
+    else if (paid.net > 0 || paid.wage || paid.bonus || paid.advanced) status = "จ่ายแล้ว";
+    else if (full.wage || full.bonus || full.advanced) status = "หักครบ / ไม่มียอด";
+    return Object.assign({}, full, {
+      unpaid: unpaid,
+      paid: paid,
+      remain: unpaid.net,
+      paidNet: paid.net,
+      status: status
+    });
+  }
+
+  function unsettledAdvancesForWorker(data, workerId, start, end) {
+    return (data.advances || []).filter(function (adv) {
+      const day = String(adv.createdAt || "").slice(0, 10);
+      if (adv.workerId !== workerId) return false;
+      if (adv.status !== "approved") return false;
+      return dateMatchesPayMode(day, start, end, "unpaid", data, workerId);
+    });
+  }
+
+  function financeExpenseTotal(data) {
+    return (data.transactions || []).filter(function (t) {
+      return t.type === "expense" && t.status !== "pending";
+    }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
   }
 
   function recomputeAttendanceWages(data, workerIds) {
@@ -1127,6 +1272,81 @@
       return { id: payload.id };
     }
 
+    if (action === "savePayrollPayout") {
+      const periodStart = String(payload.periodStart || "").slice(0, 10);
+      const periodEnd = String(payload.periodEnd || "").slice(0, 10);
+      const paidAt = String(payload.paidAt || todayIso()).slice(0, 10);
+      if (!periodStart || !periodEnd) throw new Error("กรุณาเลือกช่วงวันที่ที่ปิดยอด");
+      if (periodStart > periodEnd) throw new Error("วันที่เริ่มต้นต้องไม่หลังวันที่สิ้นสุด");
+      if (!paidAt) throw new Error("กรุณาเลือกวันที่จ่าย");
+      data.payrollPayouts = data.payrollPayouts || [];
+      if (payload.id && data.payrollPayouts.some(function (p) { return p.id === payload.id; })) {
+        return { payout: data.payrollPayouts.find(function (p) { return p.id === payload.id; }), id: payload.id };
+      }
+      const workerIds = (payload.workerIds || []).map(String).filter(Boolean);
+      if (!workerIds.length) throw new Error("ยังไม่มีคนงานที่ต้องจ่ายค่าแรง");
+      const items = [];
+      workerIds.forEach(function (workerId) {
+        const worker = workerById(data, workerId);
+        if (!worker) throw new Error("ไม่พบคนงาน " + workerId);
+        const unpaid = workerPeriodPay(data, worker, periodStart, periodEnd, "unpaid");
+        if (!(unpaid.net > 0)) return;
+        const advances = unsettledAdvancesForWorker(data, worker.id, periodStart, periodEnd).map(function (adv) {
+          const prevStatus = adv.status;
+          adv.status = "deducted";
+          adv.updatedAt = now;
+          return { id: adv.id, prevStatus: prevStatus };
+        });
+        items.push({
+          workerId: worker.id,
+          workerName: worker.name,
+          teamId: worker.teamId || "",
+          days: unpaid.days,
+          wage: unpaid.wage,
+          bonus: unpaid.bonus,
+          advanced: unpaid.advanced,
+          net: unpaid.net,
+          advances: advances
+        });
+      });
+      if (!items.length) throw new Error("ไม่มียอดรอจ่ายในช่วงนี้");
+      const payout = normalizePayrollPayout({
+        id: payload.id || uid("PP"),
+        paidAt: paidAt,
+        periodStart: periodStart,
+        periodEnd: periodEnd,
+        accountId: payload.accountId || "ACC-02",
+        note: String(payload.note || "").trim(),
+        slipPhoto: payload.slipPhoto || "",
+        slipId: "",
+        status: "paid",
+        items: items,
+        createdAt: now,
+        updatedAt: now,
+        voidedAt: ""
+      });
+      data.payrollPayouts.unshift(payout);
+      return { payout: payout, id: payout.id };
+    }
+
+    if (action === "voidPayrollPayout") {
+      const payout = (data.payrollPayouts || []).find(function (p) { return p.id === payload.id; });
+      if (!payout) throw new Error("ไม่พบรายการจ่ายค่าแรง");
+      if (payout.status === "voided") return { payout: payout, id: payout.id };
+      payoutItemsOf(payout).forEach(function (item) {
+        (item.advances || []).forEach(function (ref) {
+          const adv = (data.advances || []).find(function (a) { return a.id === ref.id; });
+          if (!adv || adv.status !== "deducted") return;
+          adv.status = ref.prevStatus || "approved";
+          adv.updatedAt = now;
+        });
+      });
+      payout.status = "voided";
+      payout.voidedAt = now;
+      payout.updatedAt = now;
+      return { payout: payout, id: payout.id };
+    }
+
     if (action === "copyDailyPlans") {
       const targetDate = payload.targetDate || todayIso();
       data.dailyPlans = data.dailyPlans || [];
@@ -1271,6 +1491,7 @@
       p.blockerNote = p.blockerNote || "";
       return p;
     });
+    data.payrollPayouts = (data.payrollPayouts || []).map(normalizePayrollPayout);
     data.workTypes = workTypesOf(data);
     return data;
   }
@@ -1528,6 +1749,10 @@
     normalizeLive: normalizeLive,
     wageOf: wageOf,
     wageBreakdown: wageBreakdown,
+    workerPeriodPay: workerPeriodPay,
+    workerPayrollView: workerPayrollView,
+    isPayrollDateSettled: isPayrollDateSettled,
+    financeExpenseTotal: financeExpenseTotal,
     todayIso: todayIso,
     defaultPhases: defaultPhases,
     workTypesOf: workTypesOf,
