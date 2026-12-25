@@ -335,6 +335,11 @@ tr:last-child td { border-bottom: 0; }
   border-radius: 8px;
 }
 .worker-edit .btn { height: 34px; padding: 0 10px; white-space: nowrap; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.table-wrap .row-actions { min-width: 92px; }
+.feed-item .row-actions { margin-top: 8px; }
+.site-manage { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.registry-note { margin: 8px 0 0; }
 .subtabs {
   display: flex;
   flex-wrap: wrap;
@@ -1270,6 +1275,8 @@ tr:last-child td { border-bottom: 0; }
   .worker-edit select.control { width: 100%; max-width: none; }
   .work-type-add { flex-wrap: wrap; }
   .work-type-add .btn { width: 100%; }
+  .table-wrap .row-actions { flex-direction: column; align-items: stretch; }
+  .table-wrap .row-actions .btn { width: 100%; }
 }
 
 @media (max-width: 390px) {

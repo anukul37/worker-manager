@@ -105,6 +105,8 @@
     finManageTab: "accounts",
     finManageEdit: null,
     finManageDelete: null,
+    entityEdit: null,
+    entityDelete: null,
     quickCatName: "",
     planTab: "today",
     planDate: "",
@@ -694,6 +696,7 @@
         "</select></label>" +
         "</div>" +
         '<div class="wage-preview num">' + (w.dailyRate ? money(wage) : "งานเหมา") + "</div>" +
+        (a.id ? '<div class="row-actions"><button class="btn sm rose" data-del-att="' + esc(a.id) + '" data-att-name="' + esc(w.name) + '" type="button">ลบบันทึก</button></div>' : "") +
       "</article>";
     }).join("");
 
@@ -727,7 +730,9 @@
         '<div class="field span-2"><label>แนบรูปหน้างาน (สูงสุด 4 รูป)</label><input id="teamPhotos" type="file" accept="image/*" multiple></div></div>' +
         '<div class="actions" style="margin-top:12px"><button class="btn primary" id="saveTeamLog" type="button">บันทึกผลงานทีม</button></div>' +
         '<div class="feed" style="margin-top:14px">' + (logs.length ? logs.map(function (l) {
-          return '<div class="feed-item"><strong>' + esc(l.date) + "</strong><div>" + esc(l.output) + "</div>" + thumbsHtml(l.photos, "ผลงานทีม") + "</div>";
+          return '<div class="feed-item"><strong>' + esc(l.date) + "</strong><div>" + esc(l.output) + "</div>" + thumbsHtml(l.photos, "ผลงานทีม") +
+            '<div class="row-actions"><button class="btn sm" data-edit-teamlog="' + esc(l.id) + '" type="button">แก้ไข</button>' +
+            '<button class="btn sm rose" data-del-teamlog="' + esc(l.id) + '" type="button">ลบ</button></div></div>';
         }).join("") : '<div class="empty">ยังไม่มีบันทึกผลงานของทีมนี้</div>') + "</div></section>"
     );
   }
@@ -759,6 +764,8 @@
         return '<button class="site-card' + (s.id === site.id ? " active" : "") + '" data-site="' + s.id + '" type="button"><strong>' +
           esc(s.name) + "</strong><small>" + esc(s.location) + " · " + (s.progress || 0) + "%</small></button>";
       }).join("") + "</section>" +
+      '<div class="site-manage"><button class="btn sm" data-edit-site="' + esc(site.id) + '" type="button">แก้ไขงานนี้</button>' +
+        '<button class="btn sm rose" data-del-site="' + esc(site.id) + '" type="button">ลบงานนี้</button></div>' +
       '<section class="grid two-col"><article class="card"><div class="card-head"><h2>ความคืบหน้ารายเฟส</h2><span class="status active">' + (site.progress || 0) + "%</span></div>" +
         phases.map(function (p) {
           return '<div class="phase"><span>' + esc(p.name) + '</span><div class="progress' + (p.progress >= 100 ? " ok" : "") + '"><span style="width:' + p.progress + '%"></span></div><span class="num">' + p.progress + "%</span>" +
@@ -788,7 +795,9 @@
         (logs.length ? logs.map(function (l) {
           const team = teamById(l.teamId);
           return '<div class="feed-item"><strong>' + esc(l.date) + " · " + esc(team ? team.name : "ทีม") + " · " + l.percent + "%</strong><div>" +
-            esc(l.note) + "</div>" + thumbsHtml(l.photos, site.name) + "</div>";
+            esc(l.note) + "</div>" + thumbsHtml(l.photos, site.name) +
+            '<div class="row-actions"><button class="btn sm" data-edit-progress="' + esc(l.id) + '" type="button">แก้ไข</button>' +
+            '<button class="btn sm rose" data-del-progress="' + esc(l.id) + '" type="button">ลบ</button></div></div>';
         }).join("") : '<div class="empty">ยังไม่มีบันทึกความคืบหน้าของไซต์นี้</div>') +
       "</div></section>"
     );
@@ -810,7 +819,9 @@
         esc(site ? site.name : "") + "</div></td><td>" + esc(team ? team.name : "-") + "</td><td class='num'>" + baht(c.totalValue) +
         "</td><td class='num'>" + baht(retention) + "</td><td class='num'>" + baht(c.paidAmount) + "</td><td class='num'>" + baht(remain) +
         "</td><td>" + esc(c.dueDate || "-") + "</td><td><div class='progress'><span style='width:" + (c.progress || 0) + "%'></span></div><div class='note num'>" +
-        (c.progress || 0) + "%</div></td><td><span class='status " + esc(c.status) + "'>" + statusLabel(c.status) + "</span></td></tr>";
+        (c.progress || 0) + "%</div></td><td><span class='status " + esc(c.status) + "'>" + statusLabel(c.status) +
+        "</span></td><td><div class='row-actions'><button class='btn sm' data-edit-contract='" + esc(c.id) + "' type='button'>แก้ไข</button>" +
+        "<button class='btn sm rose' data-del-contract='" + esc(c.id) + "' type='button'>ลบ</button></div></td></tr>";
     }).join("");
 
     let detail = '<div class="card empty">เลือกสัญญาจากตารางเพื่อดูงวดงาน</div>';
@@ -823,8 +834,10 @@
           milestones.map(function (m) {
             return '<div class="banner" style="margin-bottom:8px"><div style="flex:1"><strong>' + esc(m.name) + "</strong><div class='note num'>" +
               baht(m.amount) + " · ครบกำหนด " + esc(m.dueDate || "-") + "</div></div><span class='status " + esc(m.status) + "'>" +
-              statusLabel(m.status) + '</span><button class="btn sm" data-toggle-ms="' + m.id + '" type="button">' +
-              (m.status === "paid" ? "ยกเลิกการจ่าย" : "ทำเครื่องหมายว่าจ่ายแล้ว") + "</button></div>";
+              statusLabel(m.status) + '</span><div class="row-actions"><button class="btn sm" data-edit-ms="' + m.id + '" type="button">แก้ไข</button>' +
+              '<button class="btn sm" data-toggle-ms="' + m.id + '" type="button">' +
+              (m.status === "paid" ? "ยกเลิกการจ่าย" : "ทำเครื่องหมายว่าจ่ายแล้ว") + "</button>" +
+              '<button class="btn sm rose" data-del-ms="' + m.id + '" type="button">ลบ</button></div></div>';
           }).join("") +
         '</article><article class="card"><div class="card-head"><h2>เพิ่มงาน Variation Order</h2></div><div class="form-grid">' +
           '<div class="field"><label>ประเภท</label><select id="voType"><option value="add">งานเพิ่ม</option><option value="reduce">งานลด</option><option value="fix">งานแก้ไข</option></select></div>' +
@@ -832,10 +845,12 @@
           '<div class="field span-2"><label>ชื่องาน</label><input id="voTitle" placeholder="เช่น เพิ่มคานคอดิน"></div>' +
           '<div class="field span-2"><label>หมายเหตุ</label><input id="voNote" placeholder="เหตุผลหรือเลขที่แบบ"></div>' +
         '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveVo" type="button">บันทึก VO</button></div>' +
-        '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>วันที่</th><th>ประเภท</th><th>รายการ</th><th>จำนวน</th></tr></thead><tbody>' +
+        '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>วันที่</th><th>ประเภท</th><th>รายการ</th><th>จำนวน</th><th></th></tr></thead><tbody>' +
           (vos.length ? vos.map(function (v) {
-            return "<tr><td>" + esc(v.date) + "</td><td>" + voTypeLabel(v.type) + "</td><td>" + esc(v.title) + "</td><td class='num'>" + baht(v.amount) + "</td></tr>";
-          }).join("") : '<tr><td colspan="4" class="empty">ยังไม่มี VO</td></tr>') +
+            return "<tr><td>" + esc(v.date) + "</td><td>" + voTypeLabel(v.type) + "</td><td>" + esc(v.title) + "</td><td class='num'>" + baht(v.amount) +
+              "</td><td><div class='row-actions'><button class='btn sm' data-edit-vo='" + esc(v.id) + "' type='button'>แก้ไข</button>" +
+              "<button class='btn sm rose' data-del-vo='" + esc(v.id) + "' type='button'>ลบ</button></div></td></tr>";
+          }).join("") : '<tr><td colspan="5" class="empty">ยังไม่มี VO</td></tr>') +
         "</tbody></table></div></article></section>" +
         '<section class="card"><div class="card-head"><h2>อัปเดตความคืบหน้างานเหมา</h2></div><div class="form-grid">' +
           '<div class="field"><label>ความคืบหน้า (%)</label><input id="cProg" type="number" min="0" max="100" value="' + (current.progress || 0) + '"></div>' +
@@ -844,15 +859,17 @@
           '<div class="field span-2"><label>รูปหน้างาน</label><input id="cPhotos" type="file" accept="image/*" multiple></div>' +
         '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveContractProgress" type="button">บันทึกความคืบหน้างานเหมา</button></div>' +
         '<div class="feed" style="margin-top:14px">' + (logs.length ? logs.map(function (l) {
-          return '<div class="feed-item"><strong>' + esc(l.date) + " · " + l.percent + "%</strong><div>" + esc(l.note) + "</div>" + thumbsHtml(l.photos, current.title) + "</div>";
+          return '<div class="feed-item"><strong>' + esc(l.date) + " · " + l.percent + "%</strong><div>" + esc(l.note) + "</div>" + thumbsHtml(l.photos, current.title) +
+            '<div class="row-actions"><button class="btn sm" data-edit-progress="' + esc(l.id) + '" type="button">แก้ไข</button>' +
+            '<button class="btn sm rose" data-del-progress="' + esc(l.id) + '" type="button">ลบ</button></div></div>';
         }).join("") : '<div class="empty">ยังไม่มีบันทึกความคืบหน้าของสัญญานี้</div>') + "</div></section>";
     }
 
     return (
       '<section class="card"><div class="toolbar"><div class="field"><label>กรองตามไซต์</label><select id="contractSite"><option value="">ทุกไซต์</option>' +
         sites.map(function (s) { return '<option value="' + s.id + '"' + (s.id === state.contractSiteId ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") +
-      '</select></div></div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>สัญญา</th><th>ทีมผู้รับเหมา</th><th>มูลค่า</th><th>ประกันผลงาน 5%</th><th>จ่ายแล้ว</th><th>คงเหลือ</th><th>กำหนดส่ง</th><th>ความคืบหน้า</th><th>สถานะ</th></tr></thead><tbody>' +
-        (rows || '<tr><td colspan="9" class="empty">ไม่พบสัญญา</td></tr>') +
+      '</select></div></div><div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>สัญญา</th><th>ทีมผู้รับเหมา</th><th>มูลค่า</th><th>ประกันผลงาน 5%</th><th>จ่ายแล้ว</th><th>คงเหลือ</th><th>กำหนดส่ง</th><th>ความคืบหน้า</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="10" class="empty">ไม่พบสัญญา</td></tr>') +
       "</tbody></table></div></section>" + detail
     );
   }
@@ -1101,6 +1118,8 @@
               (a.slipPhoto ? '<button class="btn sm" data-lightbox="' + esc(a.slipPhoto) + '" data-title="สลิป" type="button">ดูสลิป</button>' : "") +
               (a.status === "pending" ? '<button class="btn sm emerald" data-adv="' + a.id + '" data-status="approved" type="button">อนุมัติ</button><button class="btn sm rose" data-adv="' + a.id + '" data-status="rejected" type="button">ปฏิเสธ</button>' : "") +
               (a.status === "approved" ? '<button class="btn sm" data-adv="' + a.id + '" data-status="deducted" type="button">หักรอบจ่ายแล้ว</button>' : "") +
+              '<button class="btn sm" data-edit-adv="' + esc(a.id) + '" type="button">แก้ไข</button>' +
+              '<button class="btn sm rose" data-del-adv="' + esc(a.id) + '" type="button">ลบ</button>' +
               "</div></div></article>";
           }).join("") : '<div class="empty">ไม่มีรายการในตัวกรองนี้</div>') +
         "</div></article></section>"
@@ -1175,7 +1194,8 @@
             const w = workerById(b.workerId);
             return "<tr><td>" + esc(b.date) + "</td><td>" + esc(w ? w.name : b.workerId) + "</td><td>" + esc(MockData.bonusCategoryLabel(b.category)) +
               "</td><td>" + esc(b.reason || "—") + "</td><td class='num'>" + money(b.amount) +
-              "</td><td><button class='btn sm rose' data-del-bonus='" + esc(b.id) + "' type='button'>ลบ</button></td></tr>";
+              "</td><td><div class='row-actions'><button class='btn sm' data-edit-bonus='" + esc(b.id) + "' type='button'>แก้ไข</button>" +
+              "<button class='btn sm rose' data-del-bonus='" + esc(b.id) + "' type='button'>ลบ</button></div></td></tr>";
           }).join("") : '<tr><td colspan="6" class="empty">ยังไม่มีเงินเพิ่มในรอบนี้</td></tr>') +
         "</tbody></table></div></section>"
     );
@@ -2059,7 +2079,7 @@
         '<div class="dir-filters"><input class="search" id="rateQuery" placeholder="ค้นหาชื่อ รหัส หรือตำแหน่ง" value="' + esc(state.rateQuery) + '">' +
         '<select class="control" id="rateTeam"><option value="">ทุกทีม</option>' + teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.rateTeamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
         '<div class="save-bar"><button class="btn finance-new-btn" id="saveWorkerRates" type="button">บันทึกค่าแรงและเรท OT รายคน</button></div>' +
-        '<div class="table-wrap rate-scroll" style="margin-top:12px"><table class="compact rate-table"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ทีม</th><th>ค่าแรง/วัน</th><th>สูตร OT ที่ใช้</th><th>เรท OT/ชม.</th><th>OT 3 ชม.</th></tr></thead><tbody>' +
+        '<div class="table-wrap rate-scroll" style="margin-top:12px"><table class="compact rate-table"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ทีม</th><th>ค่าแรง/วัน</th><th>สูตร OT ที่ใช้</th><th>เรท OT/ชม.</th><th>OT 3 ชม.</th><th></th></tr></thead><tbody>' +
           rateWorkers.map(function (w) {
             const team = teamById(w.teamId);
             const draft = state.rateDrafts[w.id] || {};
@@ -2072,7 +2092,9 @@
               "</td><td><input class='control rate-input' data-rate-draft='" + esc(w.id) + "' type='number' min='0' value='" + esc(dailyRate) + "'></td>" +
               "<td><select class='control' data-ot-rule='" + esc(w.id) + "'" + (overrideOn ? "" : " disabled") + ">" +
               MockData.otRuleOptions.map(function (opt) { return '<option value="' + opt.id + '"' + (otRule === opt.id ? " selected" : "") + ">" + esc(opt.label) + "</option>"; }).join("") +
-              "</select></td><td class='num'>" + moneyPreview(hourly, settings) + "</td><td class='num'>" + moneyPreview(ot3, settings) + "</td></tr>";
+              "</select></td><td class='num'>" + moneyPreview(hourly, settings) + "</td><td class='num'>" + moneyPreview(ot3, settings) +
+              "</td><td><div class='row-actions'><button class='btn sm' data-edit-worker='" + esc(w.id) + "' type='button'>แก้ไข</button>" +
+              "<button class='btn sm rose' data-del-worker='" + esc(w.id) + "' type='button'>ลบ</button></div></td></tr>";
           }).join("") +
         "</tbody></table></div></section>";
 
@@ -2109,23 +2131,65 @@
         '<div class="dir-filters"><input class="search" id="dirQuery" placeholder="ค้นหาชื่อ รหัส หรือตำแหน่ง" value="' + esc(state.dirQuery) + '">' +
         '<select class="control" id="dirTeam"><option value="">ทุกทีม</option>' + teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.dirTeam ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select>" +
         '<select class="control" id="dirType">' + workTypeOptionsHtml(state.dirType, true, "ทุกประเภทงาน") + "</select></div>" +
-        '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ตำแหน่ง</th><th>ทีม</th><th>ค่าแรง</th><th>ย้ายทีม / แก้ค่าแรง</th></tr></thead><tbody>' +
+        '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ตำแหน่ง</th><th>ทีม</th><th>ค่าแรง</th><th>สถานะ</th><th>ย้ายทีม / แก้ค่าแรง</th><th></th></tr></thead><tbody>' +
           dir.slice(0, 80).map(function (w) {
             const team = teamById(w.teamId);
             return "<tr data-worker-row='" + esc(w.id) + "'><td>" + esc(w.code) + "</td><td>" + esc(w.name) + "</td><td>" + esc(w.role) + "</td><td>" + esc(team ? team.name : "— ไม่ระบุทีม —") +
-              "</td><td class='num'>" + baht(w.dailyRate) + "</td><td><div class='worker-edit'><input class='control' data-rate='" + esc(w.id) + "' type='number' value='" + w.dailyRate + "'>" +
+              "</td><td class='num'>" + baht(w.dailyRate) + "</td><td>" + (w.active === false ? "พักงาน" : "ทำงาน") +
+              "</td><td><div class='worker-edit'><input class='control' data-rate='" + esc(w.id) + "' type='number' value='" + w.dailyRate + "'>" +
               "<select class='control' data-move='" + esc(w.id) + "'><option value=''" + (!w.teamId ? " selected" : "") + ">— ไม่ระบุทีม —</option>" +
               teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === w.teamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") +
-              "</select><button class='btn sm' data-save-worker='" + esc(w.id) + "' data-worker-name='" + esc(w.name) + "' type='button'>บันทึก</button></div></td></tr>";
+              "</select><button class='btn sm' data-save-worker='" + esc(w.id) + "' data-worker-name='" + esc(w.name) + "' type='button'>บันทึก</button></div></td>" +
+              "<td><div class='row-actions'><button class='btn sm' data-edit-worker='" + esc(w.id) + "' type='button'>แก้ไข</button>" +
+              "<button class='btn sm rose' data-del-worker='" + esc(w.id) + "' type='button'>ลบ</button></div></td></tr>";
           }).join("") +
         "</tbody></table></div>" +
         (dir.length > 80 ? '<p class="note">แสดง 80 คนแรกจาก ' + dir.length + " คน ใช้ช่องค้นหาเพื่อเจาะจง</p>" : "") +
-      "</section>";
+      "</section>" +
+      setupRegistryListsHtml();
 
     let body = registryHtml;
     if (state.setupTab === "wages") body = otHtml + ratesHtml;
     if (state.setupTab === "financeLists") body = setupFinanceListsHtml();
     return toolbar + body;
+  }
+
+  function setupRegistryListsHtml() {
+    const sites = state.data.sites || [];
+    const teams = state.data.teams || [];
+    const types = workTypes();
+    return (
+      '<section class="card" id="jobRegistry"><div class="card-head"><h2>ทะเบียนงาน / ไซต์ / สัญญา</h2><span class="note num">' + sites.length + " งาน</span></div>" +
+        '<div class="table-wrap setup-list-wrap"><table class="compact setup-list-table"><thead><tr><th>ชื่องาน</th><th>ประเภท</th><th>สถานที่</th><th>โฟร์แมน</th><th>งบ / มูลค่า</th><th>กำหนดส่ง</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        (sites.length ? sites.map(function (s) {
+          return "<tr><td><strong>" + esc(s.name) + "</strong></td><td>" + esc(workTypeLabel(s.type)) + "</td><td>" + esc(s.location || "—") +
+            "</td><td>" + esc(s.foreman || "—") + "</td><td class='num'>" + baht(s.budget) + "</td><td>" + esc(s.dueDate || "—") +
+            "</td><td>" + (s.status === "completed" ? "ส่งมอบแล้ว" : "กำลังทำ") +
+            "</td><td><div class='row-actions'><button class='btn sm' data-edit-site='" + esc(s.id) + "' type='button'>แก้ไข</button>" +
+            "<button class='btn sm rose' data-del-site='" + esc(s.id) + "' type='button'>ลบ</button></div></td></tr>";
+        }).join("") : '<tr><td colspan="8" class="empty">ยังไม่มีงานในระบบ</td></tr>') +
+        "</tbody></table></div></section>" +
+      '<section class="card" id="teamRegistry"><div class="card-head"><h2>ทะเบียนทีม</h2><span class="note num">' + teams.length + " ทีม</span></div>" +
+        '<div class="table-wrap setup-list-wrap"><table class="compact setup-list-table"><thead><tr><th>ทีม</th><th>ไซต์</th><th>ประเภท</th><th>โฟร์แมน</th><th>คน</th><th></th></tr></thead><tbody>' +
+        (teams.length ? teams.map(function (t) {
+          const site = siteById(t.siteId);
+          return "<tr><td>" + esc(t.name) + "</td><td>" + esc(site ? site.name : "—") + "</td><td>" + esc(workTypeLabel(t.workType)) +
+            "</td><td>" + esc(t.foreman || "—") + "</td><td class='num'>" + (t.headcount || 0) +
+            "</td><td><div class='row-actions'><button class='btn sm' data-edit-team='" + esc(t.id) + "' type='button'>แก้ไข</button>" +
+            "<button class='btn sm rose' data-del-team='" + esc(t.id) + "' type='button'>ลบ</button></div></td></tr>";
+        }).join("") : '<tr><td colspan="6" class="empty">ยังไม่มีทีม</td></tr>') +
+        "</tbody></table></div></section>" +
+      '<section class="card" id="workTypeRegistry"><div class="card-head"><h2>ประเภทงาน</h2><span class="note">ประเภทเริ่มต้นลบไม่ได้ แต่ประเภทที่เพิ่มเองแก้ไขและลบได้</span></div>' +
+        '<div class="table-wrap setup-list-wrap"><table class="compact setup-list-table"><thead><tr><th>ประเภทงาน</th><th>ชนิด</th><th></th></tr></thead><tbody>' +
+        types.map(function (row) {
+          return "<tr><td>" + esc(row.label) + "</td><td>" + (row.isSystem ? "เริ่มต้น" : "กำหนดเอง") +
+            "</td><td><div class='row-actions'>" +
+            (row.isSystem ? '<span class="note">ล็อก</span>' : '<button class="btn sm" data-edit-worktype="' + esc(row.id) + '" type="button">แก้ไข</button>' +
+              '<button class="btn sm rose" data-del-worktype="' + esc(row.id) + '" type="button">ลบ</button>') +
+            "</div></td></tr>";
+        }).join("") +
+        "</tbody></table></div></section>"
+    );
   }
 
   const PLAN_STATUSES = [
@@ -2607,10 +2671,8 @@
     });
     $("view").querySelectorAll("[data-plan-del]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        if (!window.confirm("ลบแผนงานนี้หรือไม่")) return;
-        runSave(btn, function () {
-          return API.mutate("deleteDailyPlan", { id: btn.getAttribute("data-plan-del") });
-        }, "บันทึกสำเร็จ ✓ ลบแผนงานแล้ว").catch(function () {});
+        const plan = (state.data.dailyPlans || []).find(function (p) { return p.id === btn.getAttribute("data-plan-del"); });
+        openEntityDelete("plan", plan);
       });
     });
     if ($("planPrevWeek")) $("planPrevWeek").addEventListener("click", function () {
@@ -2709,6 +2771,444 @@
     });
   }
 
+  function fieldHtml(id, label, control) {
+    return '<div class="field"><label for="' + id + '">' + label + "</label>" + control + "</div>";
+  }
+
+  function entityEditHtml() {
+    const edit = state.entityEdit;
+    if (!edit) return "";
+    const row = edit.row || {};
+    if (edit.kind === "site") {
+      const team = (state.data.teams || []).find(function (t) { return t.siteId === row.id; });
+      return '<div class="form-grid">' +
+        fieldHtml("entType", "ประเภทงาน", '<select id="entType">' + workTypeOptionsHtml(row.type || "construction") + "</select>") +
+        fieldHtml("entName", "ชื่องาน", '<input id="entName" value="' + esc(row.name || "") + '">') +
+        fieldHtml("entLocation", "สถานที่", '<input id="entLocation" value="' + esc(row.location || "") + '">') +
+        fieldHtml("entForeman", "โฟร์แมน / ผู้รับเหมา", '<input id="entForeman" value="' + esc(row.foreman || "") + '">') +
+        fieldHtml("entBudget", "งบประมาณ / มูลค่าสัญญา", '<input id="entBudget" type="number" min="0" value="' + esc(row.budget || 0) + '">') +
+        fieldHtml("entHeadcount", "จำนวนคน", '<input id="entHeadcount" type="number" min="0" value="' + esc(row.headcount || 0) + '">') +
+        fieldHtml("entDue", "กำหนดส่งมอบ", '<input id="entDue" type="date" value="' + esc(row.dueDate || "") + '">') +
+        fieldHtml("entTeam", "ชื่อทีม", '<input id="entTeam" value="' + esc(team ? team.name : "") + '">') +
+        fieldHtml("entStatus", "สถานะ", '<select id="entStatus"><option value="active"' + (row.status !== "completed" ? " selected" : "") + '>กำลังทำ</option><option value="completed"' + (row.status === "completed" ? " selected" : "") + ">ส่งมอบแล้ว</option></select>") +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "worker") {
+      return '<div class="form-grid">' +
+        fieldHtml("entCode", "รหัส", '<input id="entCode" value="' + esc(row.code || row.id || "") + '">') +
+        fieldHtml("entName", "ชื่อ-นามสกุล", '<input id="entName" value="' + esc(row.name || "") + '">') +
+        fieldHtml("entRole", "ตำแหน่ง / ทักษะ", '<input id="entRole" value="' + esc(row.role || "") + '">') +
+        fieldHtml("entTeam", "ทีม", '<select id="entTeam"><option value="">— ไม่ระบุทีม —</option>' + (state.data.teams || []).map(function (t) { return '<option value="' + t.id + '"' + (t.id === row.teamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select>") +
+        fieldHtml("entRate", "ค่าแรงต่อวัน", '<input id="entRate" type="number" min="0" value="' + esc(row.dailyRate || 0) + '">') +
+        fieldHtml("entPhone", "เบอร์โทร", '<input id="entPhone" value="' + esc(row.phone || "") + '">') +
+        fieldHtml("entOt", "สูตร OT", '<select id="entOt">' + MockData.otRuleOptions.map(function (opt) { return '<option value="' + opt.id + '"' + ((row.otRule || "global") === opt.id ? " selected" : "") + ">" + esc(opt.label) + "</option>"; }).join("") + "</select>") +
+        fieldHtml("entActive", "สถานะ", '<select id="entActive"><option value="true"' + (row.active !== false ? " selected" : "") + '>ทำงาน</option><option value="false"' + (row.active === false ? " selected" : "") + ">พักงาน</option></select>") +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "team") {
+      return '<div class="form-grid">' +
+        fieldHtml("entName", "ชื่อทีม", '<input id="entName" value="' + esc(row.name || "") + '">') +
+        fieldHtml("entSite", "ไซต์", '<select id="entSite">' + (state.data.sites || []).map(function (s) { return '<option value="' + s.id + '"' + (s.id === row.siteId ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") + "</select>") +
+        fieldHtml("entType", "ประเภทงาน", '<select id="entType">' + workTypeOptionsHtml(row.workType || "construction") + "</select>") +
+        fieldHtml("entForeman", "โฟร์แมน", '<input id="entForeman" value="' + esc(row.foreman || "") + '">') +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "workType") {
+      return '<div class="form-grid">' + fieldHtml("entName", "ชื่อประเภทงาน", '<input id="entName" value="' + esc(row.label || "") + '">') +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "teamLog") {
+      return '<div class="form-grid">' +
+        fieldHtml("entDate", "วันที่", '<input id="entDate" type="date" value="' + esc(row.date || today()) + '">') +
+        '<div class="field span-2"><label for="entNote">สรุปผลงาน</label><textarea id="entNote">' + esc(row.output || "") + "</textarea></div>" +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "progressLog") {
+      return '<div class="form-grid">' +
+        fieldHtml("entDate", "วันที่", '<input id="entDate" type="date" value="' + esc(row.date || today()) + '">') +
+        fieldHtml("entPercent", "ความคืบหน้า (%)", '<input id="entPercent" type="number" min="0" max="100" value="' + esc(row.percent || 0) + '">') +
+        '<div class="field span-2"><label for="entNote">สรุปงาน</label><textarea id="entNote">' + esc(row.note || "") + "</textarea></div>" +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "contract") {
+      return '<div class="form-grid">' +
+        fieldHtml("entName", "ชื่อสัญญา", '<input id="entName" value="' + esc(row.title || "") + '">') +
+        fieldHtml("entBudget", "มูลค่าสัญญา", '<input id="entBudget" type="number" min="0" value="' + esc(row.totalValue || 0) + '">') +
+        fieldHtml("entDue", "กำหนดส่ง", '<input id="entDue" type="date" value="' + esc(row.dueDate || "") + '">') +
+        fieldHtml("entPercent", "ความคืบหน้า (%)", '<input id="entPercent" type="number" min="0" max="100" value="' + esc(row.progress || 0) + '">') +
+        fieldHtml("entStatus", "สถานะ", '<select id="entStatus"><option value="active"' + (row.status !== "completed" ? " selected" : "") + '>กำลังทำ</option><option value="completed"' + (row.status === "completed" ? " selected" : "") + ">เสร็จแล้ว</option></select>") +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "milestone") {
+      return '<div class="form-grid">' +
+        fieldHtml("entName", "ชื่องวดงาน", '<input id="entName" value="' + esc(row.name || "") + '">') +
+        fieldHtml("entAmount", "จำนวนเงิน", '<input id="entAmount" type="number" min="0" value="' + esc(row.amount || 0) + '">') +
+        fieldHtml("entDue", "ครบกำหนด", '<input id="entDue" type="date" value="' + esc(row.dueDate || "") + '">') +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "variation") {
+      return '<div class="form-grid">' +
+        fieldHtml("entType", "ประเภท", '<select id="entType"><option value="add"' + (row.type === "add" ? " selected" : "") + '>งานเพิ่ม</option><option value="reduce"' + (row.type === "reduce" ? " selected" : "") + '>งานลด</option><option value="fix"' + (row.type === "fix" ? " selected" : "") + ">งานแก้ไข</option></select>") +
+        fieldHtml("entName", "ชื่องาน", '<input id="entName" value="' + esc(row.title || "") + '">') +
+        fieldHtml("entAmount", "จำนวนเงิน", '<input id="entAmount" type="number" min="0" value="' + esc(row.amount || 0) + '">') +
+        fieldHtml("entDate", "วันที่", '<input id="entDate" type="date" value="' + esc(row.date || today()) + '">') +
+        fieldHtml("entNote", "หมายเหตุ", '<input id="entNote" value="' + esc(row.note || "") + '">') +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "advance") {
+      const locked = row.status === "deducted";
+      return (locked ? '<p class="note">รายการนี้หักรอบจ่ายแล้ว จึงแก้ได้เฉพาะหมายเหตุ</p>' : "") +
+        '<div class="form-grid">' +
+        fieldHtml("entType", "ประเภทการเบิก", '<select id="entType"' + (locked ? " disabled" : "") + '><option value="wage"' + (row.type === "wage" ? " selected" : "") + '>เบิกล่วงหน้าค่าแรง</option><option value="contract"' + (row.type === "contract" ? " selected" : "") + '>เบิกงวดงานเหมา</option><option value="emergency"' + (row.type === "emergency" ? " selected" : "") + ">เบิกฉุกเฉิน</option></select>") +
+        fieldHtml("entAmount", "จำนวนเงิน", '<input id="entAmount" type="number" min="0" value="' + esc(row.amount || 0) + '"' + (locked ? " disabled" : "") + ">") +
+        fieldHtml("entNote", "หมายเหตุ", '<input id="entNote" value="' + esc(row.note || "") + '">') +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    if (edit.kind === "bonus") {
+      return '<div class="form-grid">' +
+        fieldHtml("entDate", "วันที่", '<input id="entDate" type="date" value="' + esc(row.date || today()) + '">') +
+        fieldHtml("entType", "ประเภทเงินเพิ่ม", '<select id="entType">' + MockData.bonusCategories.map(function (c) { return '<option value="' + c.id + '"' + (c.id === row.category ? " selected" : "") + ">" + esc(c.label) + "</option>"; }).join("") + "</select>") +
+        fieldHtml("entAmount", "จำนวนเงิน", '<input id="entAmount" type="number" min="0" value="' + esc(row.amount || 0) + '">') +
+        fieldHtml("entNote", "เหตุผล", '<input id="entNote" value="' + esc(row.reason || "") + '">') +
+        '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveEntityEdit" type="button">บันทึกการแก้ไข</button><button class="btn" id="cancelEntityEdit" type="button">ยกเลิก</button></div>';
+    }
+    return "";
+  }
+
+  function openEntityEdit(kind, row, title) {
+    if (!row) return toast("ไม่พบรายการ", true, true);
+    state.entityEdit = { kind: kind, row: Object.assign({}, row) };
+    if ($("entityEditTitle")) $("entityEditTitle").textContent = title || "แก้ไขรายการ";
+    if ($("entityEditBody")) $("entityEditBody").innerHTML = entityEditHtml();
+    bindEntityEditForm();
+    $("entityEditModal").classList.add("open");
+  }
+
+  function closeEntityEdit() {
+    if ($("entityEditModal")) $("entityEditModal").classList.remove("open");
+    state.entityEdit = null;
+    if ($("entityEditBody")) $("entityEditBody").innerHTML = "";
+  }
+
+  function bindEntityEditForm() {
+    if ($("cancelEntityEdit")) $("cancelEntityEdit").addEventListener("click", closeEntityEdit);
+    if ($("saveEntityEdit")) $("saveEntityEdit").addEventListener("click", saveEntityEdit);
+  }
+
+  function saveEntityEdit() {
+    const edit = state.entityEdit;
+    if (!edit) return;
+    const row = edit.row || {};
+    let action = "";
+    let payload = { id: row.id };
+    let okText = "บันทึกการแก้ไขแล้ว";
+    if (edit.kind === "site") {
+      const name = ($("entName").value || "").trim();
+      if (!name) return toast("กรุณาใส่ชื่องาน", true, true);
+      action = "updateSite";
+      payload = {
+        id: row.id,
+        type: $("entType").value,
+        name: name,
+        location: $("entLocation").value.trim(),
+        foreman: $("entForeman").value.trim(),
+        budget: Number($("entBudget").value) || 0,
+        headcount: Number($("entHeadcount").value) || 0,
+        dueDate: $("entDue").value,
+        teamName: $("entTeam").value.trim(),
+        status: $("entStatus").value
+      };
+      okText = "บันทึกสำเร็จ ✓ แก้ไขงาน " + name;
+    } else if (edit.kind === "worker") {
+      const name = ($("entName").value || "").trim();
+      if (!name) return toast("กรุณาใส่ชื่อคนงาน", true, true);
+      action = "updateWorker";
+      payload = {
+        id: row.id,
+        currentName: row.name,
+        name: name,
+        rename: true,
+        fullEdit: true,
+        code: $("entCode").value.trim(),
+        role: $("entRole").value.trim() || "กรรมกร",
+        teamId: $("entTeam").value,
+        dailyRate: Number($("entRate").value) || 0,
+        phone: $("entPhone").value.trim(),
+        otRule: $("entOt").value,
+        active: $("entActive").value !== "false"
+      };
+      okText = "บันทึกสำเร็จ ✓ แก้ไขคนงาน " + name;
+    } else if (edit.kind === "team") {
+      const name = ($("entName").value || "").trim();
+      if (!name) return toast("กรุณาใส่ชื่อทีม", true, true);
+      action = "updateTeam";
+      payload = { id: row.id, name: name, siteId: $("entSite").value, workType: $("entType").value, foreman: $("entForeman").value.trim() };
+      okText = "บันทึกสำเร็จ ✓ แก้ไขทีม " + name;
+    } else if (edit.kind === "workType") {
+      const label = ($("entName").value || "").trim();
+      if (!label) return toast("กรุณาใส่ชื่อประเภทงาน", true, true);
+      action = "updateWorkType";
+      payload = { id: row.id, label: label };
+      okText = "บันทึกสำเร็จ ✓ แก้ไขประเภทงาน " + label;
+    } else if (edit.kind === "teamLog") {
+      action = "updateTeamLog";
+      payload = { id: row.id, date: $("entDate").value, output: $("entNote").value.trim() };
+    } else if (edit.kind === "progressLog") {
+      action = "updateProgressLog";
+      payload = { id: row.id, date: $("entDate").value, percent: Number($("entPercent").value) || 0, note: $("entNote").value.trim() };
+    } else if (edit.kind === "contract") {
+      action = "updateContract";
+      payload = { id: row.id, title: $("entName").value.trim(), totalValue: Number($("entBudget").value) || 0, dueDate: $("entDue").value, progress: Number($("entPercent").value) || 0, status: $("entStatus").value };
+    } else if (edit.kind === "milestone") {
+      action = "updateMilestone";
+      payload = { id: row.id, name: $("entName").value.trim(), amount: Number($("entAmount").value) || 0, dueDate: $("entDue").value };
+    } else if (edit.kind === "variation") {
+      action = "updateVariation";
+      payload = { id: row.id, type: $("entType").value, title: $("entName").value.trim(), amount: Number($("entAmount").value) || 0, date: $("entDate").value, note: $("entNote").value.trim() };
+    } else if (edit.kind === "advance") {
+      action = "updateAdvance";
+      payload = { id: row.id, note: $("entNote").value.trim() };
+      if (row.status !== "deducted") {
+        payload.type = $("entType").value;
+        payload.amount = Number($("entAmount").value) || 0;
+      }
+    } else if (edit.kind === "bonus") {
+      action = "updateBonus";
+      payload = { id: row.id, date: $("entDate").value, category: $("entType").value, amount: Number($("entAmount").value) || 0, reason: $("entNote").value.trim() };
+    }
+    if (!action) return;
+    runSave($("saveEntityEdit"), function () {
+      return API.mutate(action, payload);
+    }, okText, function (result) {
+      state.data = result.data;
+      closeEntityEdit();
+      state.preserveScroll = true;
+      render();
+    }).catch(function () {});
+  }
+
+  function openEntityDelete(kind, row, extra) {
+    if (!row) return toast("ไม่พบรายการ", true, true);
+    const copy = API.entityDeleteConfirm ? API.entityDeleteConfirm(kind, row, extra) : {
+      title: "ยืนยันการลบ",
+      body: "ต้องการลบรายการนี้หรือไม่ การลบนี้ย้อนกลับไม่ได้",
+      confirmLabel: "ยืนยันลบ",
+      cancelLabel: "ยกเลิก"
+    };
+    state.entityDelete = { kind: kind, row: row, extra: extra || {} };
+    if ($("entityDeleteTitle")) $("entityDeleteTitle").textContent = copy.title;
+    if ($("entityDeleteBody")) $("entityDeleteBody").textContent = copy.body;
+    if ($("confirmEntityDeleteBtn")) $("confirmEntityDeleteBtn").textContent = copy.confirmLabel;
+    if ($("cancelEntityDeleteBtn")) $("cancelEntityDeleteBtn").textContent = copy.cancelLabel;
+    $("entityDeleteModal").classList.add("open");
+  }
+
+  function closeEntityDelete() {
+    if ($("entityDeleteModal")) $("entityDeleteModal").classList.remove("open");
+    state.entityDelete = null;
+  }
+
+  function confirmEntityDelete() {
+    const pending = state.entityDelete;
+    if (!pending) return closeEntityDelete();
+    const row = pending.row || {};
+    const kind = pending.kind;
+    const actions = {
+      site: "deleteSite",
+      worker: "deleteWorker",
+      workType: "deleteWorkType",
+      team: "deleteTeam",
+      attendance: "deleteAttendance",
+      teamLog: "deleteTeamLog",
+      progressLog: "deleteProgressLog",
+      contract: "deleteContract",
+      milestone: "deleteMilestone",
+      variation: "deleteVariation",
+      advance: "deleteAdvance",
+      bonus: "deleteBonus",
+      plan: "deleteDailyPlan",
+      phase: "deleteSitePhase",
+      outbox: ""
+    };
+    const btn = $("confirmEntityDeleteBtn");
+    if (kind === "outbox") {
+      runSave(btn, async function () {
+        const data = await API.discardFailedOutbox();
+        return { data: data || state.data };
+      }, "ลบรายการที่พังแล้ว", function (result) {
+        if (result && result.data) state.data = result.data;
+        closeEntityDelete();
+        refreshSyncStatus();
+        render();
+      }).catch(function () {});
+      return;
+    }
+    const action = actions[kind];
+    if (!action) return closeEntityDelete();
+    const payload = kind === "phase"
+      ? { siteId: pending.extra.siteId || state.siteId, phaseName: row.name }
+      : { id: row.id };
+    runSave(btn, function () {
+      return API.mutate(action, payload);
+    }, "บันทึกสำเร็จ ✓ ลบแล้ว", function (result) {
+      state.data = result.data;
+      if (kind === "site" && state.siteId === row.id) state.siteId = "";
+      if (kind === "contract" && state.contractId === row.id) state.contractId = "";
+      closeEntityDelete();
+      state.preserveScroll = true;
+      render();
+    }).catch(function () {});
+  }
+
+  function siteDeleteWarning(site) {
+    const summary = API.siteLinkSummary ? API.siteLinkSummary(state.data, site.id) : {};
+    const bits = [];
+    if (summary.workers) bits.push(summary.workers + " คนงานจะถูกย้ายออกจากทีม");
+    if (summary.contracts) bits.push(summary.contracts + " สัญญา");
+    if (summary.plans) bits.push(summary.plans + " แผนงาน");
+    if (summary.attendance) bits.push(summary.attendance + " บันทึกเช็กชื่อ");
+    return bits.length ? "รายการที่ผูกอยู่จะถูกลบหรือยกเลิกการผูก: " + bits.join(", ") + "." : "";
+  }
+
+  function bindEntityCrud() {
+    const view = $("view");
+    if (!view) return;
+    view.querySelectorAll("[data-edit-site]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        const site = siteById(btn.getAttribute("data-edit-site"));
+        openEntityEdit("site", site, "แก้ไขงาน / ไซต์");
+      });
+    });
+    view.querySelectorAll("[data-del-site]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        const site = siteById(btn.getAttribute("data-del-site"));
+        openEntityDelete("site", site, { warning: site ? siteDeleteWarning(site) : "" });
+      });
+    });
+    view.querySelectorAll("[data-edit-worker]").forEach(function (btn) {
+      btn.addEventListener("click", function () { openEntityEdit("worker", workerById(btn.getAttribute("data-edit-worker")), "แก้ไขคนงาน"); });
+    });
+    view.querySelectorAll("[data-del-worker]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const worker = workerById(btn.getAttribute("data-del-worker"));
+        openEntityDelete("worker", worker, { warning: "บันทึกเช็กชื่อ รายการเบิก และเงินเพิ่มของคนนี้จะถูกลบด้วย" });
+      });
+    });
+    view.querySelectorAll("[data-edit-team]").forEach(function (btn) {
+      btn.addEventListener("click", function () { openEntityEdit("team", teamById(btn.getAttribute("data-edit-team")), "แก้ไขทีม"); });
+    });
+    view.querySelectorAll("[data-del-team]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const team = teamById(btn.getAttribute("data-del-team"));
+        openEntityDelete("team", team, { warning: "คนงานในทีมจะถูกย้ายเป็นไม่ระบุทีม และแผนงานกับเช็กชื่อของทีมนี้จะถูกลบ" });
+      });
+    });
+    view.querySelectorAll("[data-edit-worktype]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = workTypes().find(function (item) { return item.id === btn.getAttribute("data-edit-worktype"); });
+        openEntityEdit("workType", row, "แก้ไขประเภทงาน");
+      });
+    });
+    view.querySelectorAll("[data-del-worktype]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = workTypes().find(function (item) { return item.id === btn.getAttribute("data-del-worktype"); });
+        openEntityDelete("workType", row, { warning: "งานและทีมที่ใช้ประเภทนี้อยู่จะถูกเปลี่ยนเป็นก่อสร้าง" });
+      });
+    });
+    view.querySelectorAll("[data-del-att]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const id = btn.getAttribute("data-del-att");
+        openEntityDelete("attendance", { id: id, name: (btn.getAttribute("data-att-name") || "คนงาน") + " · " + state.attendanceDate });
+      });
+    });
+    view.querySelectorAll("[data-edit-teamlog]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.teamLogs || []).find(function (l) { return l.id === btn.getAttribute("data-edit-teamlog"); });
+        openEntityEdit("teamLog", row, "แก้ไขผลงานทีม");
+      });
+    });
+    view.querySelectorAll("[data-del-teamlog]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.teamLogs || []).find(function (l) { return l.id === btn.getAttribute("data-del-teamlog"); });
+        openEntityDelete("teamLog", row ? { id: row.id, name: row.output || row.date } : null);
+      });
+    });
+    view.querySelectorAll("[data-edit-progress]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.progressLogs || []).find(function (l) { return l.id === btn.getAttribute("data-edit-progress"); });
+        openEntityEdit("progressLog", row, "แก้ไขบันทึกความคืบหน้า");
+      });
+    });
+    view.querySelectorAll("[data-del-progress]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.progressLogs || []).find(function (l) { return l.id === btn.getAttribute("data-del-progress"); });
+        openEntityDelete("progressLog", row ? { id: row.id, name: (row.note || "ความคืบหน้า") + " · " + row.date } : null);
+      });
+    });
+    view.querySelectorAll("[data-edit-contract]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        const row = (state.data.contracts || []).find(function (c) { return c.id === btn.getAttribute("data-edit-contract"); });
+        openEntityEdit("contract", row, "แก้ไขสัญญา");
+      });
+    });
+    view.querySelectorAll("[data-del-contract]").forEach(function (btn) {
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        const row = (state.data.contracts || []).find(function (c) { return c.id === btn.getAttribute("data-del-contract"); });
+        openEntityDelete("contract", row, { warning: "งวดงาน งานเพิ่ม-ลด และบันทึกความคืบหน้าของสัญญานี้จะถูกลบด้วย" });
+      });
+    });
+    view.querySelectorAll("[data-edit-ms]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.milestones || []).find(function (m) { return m.id === btn.getAttribute("data-edit-ms"); });
+        openEntityEdit("milestone", row, "แก้ไขงวดงาน");
+      });
+    });
+    view.querySelectorAll("[data-del-ms]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.milestones || []).find(function (m) { return m.id === btn.getAttribute("data-del-ms"); });
+        openEntityDelete("milestone", row);
+      });
+    });
+    view.querySelectorAll("[data-edit-vo]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.variations || []).find(function (v) { return v.id === btn.getAttribute("data-edit-vo"); });
+        openEntityEdit("variation", row, "แก้ไขงานเพิ่ม-ลด");
+      });
+    });
+    view.querySelectorAll("[data-del-vo]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.variations || []).find(function (v) { return v.id === btn.getAttribute("data-del-vo"); });
+        openEntityDelete("variation", row);
+      });
+    });
+    view.querySelectorAll("[data-edit-adv]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.advances || []).find(function (a) { return a.id === btn.getAttribute("data-edit-adv"); });
+        const worker = row ? workerById(row.workerId) : null;
+        openEntityEdit("advance", row, "แก้ไขรายการเบิก" + (worker ? " · " + worker.name : ""));
+      });
+    });
+    view.querySelectorAll("[data-del-adv]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.advances || []).find(function (a) { return a.id === btn.getAttribute("data-del-adv"); });
+        const worker = row ? workerById(row.workerId) : null;
+        openEntityDelete("advance", row ? { id: row.id, name: (worker ? worker.name : row.workerId) + " · " + baht(row.amount) } : null, {
+          warning: row && row.status === "deducted" ? "รายการนี้หักรอบจ่ายแล้ว การลบจะเอายอดเบิกนี้ออกจากประวัติ" : ""
+        });
+      });
+    });
+    view.querySelectorAll("[data-edit-bonus]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const row = (state.data.bonuses || []).find(function (b) { return b.id === btn.getAttribute("data-edit-bonus"); });
+        openEntityEdit("bonus", row, "แก้ไขเงินเพิ่มพิเศษ");
+      });
+    });
+  }
+
   function render() {
     const y = window.scrollY;
     destroyCharts();
@@ -2791,6 +3291,7 @@
     if (state.view === "advances") bindPayroll();
     if (state.view === "finance") bindFinance();
     if (state.view === "setup") bindSetup();
+    bindEntityCrud();
   }
 
   function bindAttendance() {
@@ -2893,9 +3394,7 @@
     $("view").querySelectorAll("[data-del-phase]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         const name = btn.getAttribute("data-del-phase");
-        runSave(btn, function () {
-          return API.mutate("deleteSitePhase", { siteId: state.siteId, phaseName: name });
-        }, 'ลบเฟสงาน "' + name + '" แล้ว ✓').catch(function () {});
+        openEntityDelete("phase", { id: name, name: name }, { siteId: state.siteId });
       });
     });
     const save = $("saveProgress");
@@ -3168,10 +3667,9 @@
     });
     $("view").querySelectorAll("[data-del-bonus]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        if (!window.confirm("ลบรายการเงินเพิ่มนี้หรือไม่")) return;
-        runSave(btn, function () {
-          return API.mutate("deleteBonus", { id: btn.getAttribute("data-del-bonus") });
-        }, "บันทึกสำเร็จ ✓ ลบเงินเพิ่มแล้ว").catch(function () {});
+        const bonus = (state.data.bonuses || []).find(function (b) { return b.id === btn.getAttribute("data-del-bonus"); });
+        const worker = bonus ? workerById(bonus.workerId) : null;
+        openEntityDelete("bonus", bonus ? { id: bonus.id, name: (worker ? worker.name : bonus.workerId) + " · " + money(bonus.amount) } : null);
       });
     });
   }
@@ -3767,17 +4265,7 @@
       }
     });
     if ($("discardFailedBtn")) $("discardFailedBtn").addEventListener("click", async function () {
-      if (!window.confirm("ลบรายการที่ส่งไม่ผ่านออกจากคิวหรือไม่")) return;
-      try {
-        const data = await API.discardFailedOutbox();
-        if (data) state.data = data;
-        await refreshSyncStatus();
-        state.preserveScroll = true;
-        render();
-        toast("ลบรายการที่พังแล้ว");
-      } catch (err) {
-        toast(err.message, true, true);
-      }
+      openEntityDelete("outbox", { id: "outbox", name: "รายการที่ส่งไม่ผ่าน" }, { warning: "รายการเหล่านี้จะถูกนำออกจากคิวซิงค์" });
     });
     if ($("goOtSettingsBtn")) $("goOtSettingsBtn").addEventListener("click", function () {
       closeSettings();
@@ -3799,6 +4287,11 @@
     if ($("cancelFinanceManageDeleteBtn")) $("cancelFinanceManageDeleteBtn").addEventListener("click", closeFinanceManageDelete);
     if ($("confirmFinanceManageDeleteBtn")) $("confirmFinanceManageDeleteBtn").addEventListener("click", confirmFinanceManageDelete);
     if ($("financeManageDeleteModal")) $("financeManageDeleteModal").addEventListener("click", function (ev) { if (ev.target === $("financeManageDeleteModal")) closeFinanceManageDelete(); });
+    if ($("closeEntityEditBtn")) $("closeEntityEditBtn").addEventListener("click", closeEntityEdit);
+    if ($("entityEditModal")) $("entityEditModal").addEventListener("click", function (ev) { if (ev.target === $("entityEditModal")) closeEntityEdit(); });
+    if ($("cancelEntityDeleteBtn")) $("cancelEntityDeleteBtn").addEventListener("click", closeEntityDelete);
+    if ($("confirmEntityDeleteBtn")) $("confirmEntityDeleteBtn").addEventListener("click", confirmEntityDelete);
+    if ($("entityDeleteModal")) $("entityDeleteModal").addEventListener("click", function (ev) { if (ev.target === $("entityDeleteModal")) closeEntityDelete(); });
     if ($("closePayrollPayBtn")) $("closePayrollPayBtn").addEventListener("click", closePayrollPayModal);
     if ($("cancelPayrollPayBtn")) $("cancelPayrollPayBtn").addEventListener("click", closePayrollPayModal);
     if ($("payrollPayModal")) $("payrollPayModal").addEventListener("click", function (ev) { if (ev.target === $("payrollPayModal")) closePayrollPayModal(); });

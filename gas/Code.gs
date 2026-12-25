@@ -28,7 +28,7 @@ var PHOTO_ROOT_NAME = "WorkerManager_Photos";
 var DEFAULT_PHASE_NAMES = ["งานดิน/ฐานราก", "โครงสร้าง ค.ส.ล.", "ก่ออิฐ/ฉาบปูน", "กระเบื้อง/สถาปัตย์", "ระบบไฟ/ประปา"];
 
 var SHEETS = {
-  Sites: ["id", "name", "location", "type", "foreman", "budget", "headcount", "dueDate", "progress", "phasesJson", "createdAt"],
+  Sites: ["id", "name", "location", "type", "foreman", "budget", "headcount", "dueDate", "progress", "phasesJson", "createdAt", "status"],
   Teams: ["id", "name", "siteId", "workType", "foreman", "headcount"],
   Workers: ["id", "code", "name", "role", "teamId", "dailyRate", "phone", "active", "otRule"],
   Attendance: ["id", "date", "workerId", "teamId", "status", "otHours", "wage", "updatedAt"],
@@ -166,6 +166,7 @@ function setupDatabase() {
   seedFinanceDefaults_();
   ensurePayrollSchema_();
   ensureWorkTypesMeta_();
+  ensureSitesSchema_();
   if (sheetExists_("Transactions")) syncAutoTransactions_();
   var folders = ensurePhotoFolders_();
   PropertiesService.getScriptProperties().setProperty("PHOTO_FOLDER_ID", folders.root.getId());
@@ -439,6 +440,7 @@ function handleRequest_(req) {
     beginRequest_();
     ensurePayrollSchema_();
     ensureWorkTypesMeta_();
+    ensureSitesSchema_();
     if (action === "getAllData") {
       var readLock = LockService.getScriptLock();
       readLock.waitLock(30000);
@@ -524,6 +526,27 @@ function dispatchWrite_(action, req) {
   if (action === "deleteBonus") return deleteBonus_(req);
   if (action === "savePayrollPayout") return savePayrollPayout_(req);
   if (action === "voidPayrollPayout") return voidPayrollPayout_(req);
+  if (action === "updateSite" || action === "saveSiteDetails") return updateSite_(req);
+  if (action === "deleteSite") return deleteSite_(req);
+  if (action === "deleteWorker") return deleteWorker_(req);
+  if (action === "updateWorkType") return updateWorkType_(req);
+  if (action === "deleteWorkType") return deleteWorkType_(req);
+  if (action === "updateTeam") return updateTeam_(req);
+  if (action === "deleteTeam") return deleteTeam_(req);
+  if (action === "deleteAttendance") return deleteAttendance_(req);
+  if (action === "updateTeamLog") return updateTeamLog_(req);
+  if (action === "deleteTeamLog") return deleteTeamLog_(req);
+  if (action === "updateProgressLog") return updateProgressLog_(req);
+  if (action === "deleteProgressLog") return deleteProgressLog_(req);
+  if (action === "updateContract") return updateContract_(req);
+  if (action === "deleteContract") return deleteContract_(req);
+  if (action === "updateMilestone") return updateMilestone_(req);
+  if (action === "deleteMilestone") return deleteMilestone_(req);
+  if (action === "updateVariation") return updateVariation_(req);
+  if (action === "deleteVariation") return deleteVariation_(req);
+  if (action === "updateAdvance") return updateAdvance_(req);
+  if (action === "deleteAdvance") return deleteAdvance_(req);
+  if (action === "updateBonus") return updateBonus_(req);
   throw new Error("ไม่รู้จักคำสั่ง " + action);
 }
 
@@ -539,6 +562,7 @@ function mapSite_(r) {
   r.headcount = num_(r.headcount);
   r.progress = num_(r.progress);
   r.phases = normalizePhases_(r.phasesJson, r.type, r.progress);
+  r.status = r.status === "completed" ? "completed" : "active";
   delete r.phasesJson;
   return r;
 }
@@ -796,14 +820,20 @@ function touchResultIds_(action, result) {
   if (result.id) {
     if (action === "addProgressLog") touch_("progressLogs", result.id);
     if (action === "addTeamLog") touch_("teamLogs", result.id);
-    if (action === "addAdvance" || action === "updateAdvanceStatus") touch_("advances", result.id);
-    if (action === "addVariation") touch_("variations", result.id);
+    if (action === "addAdvance" || action === "updateAdvanceStatus" || action === "updateAdvance") touch_("advances", result.id);
+    if (action === "addVariation" || action === "updateVariation") touch_("variations", result.id);
     if (action === "saveTransaction" || action === "updateTransaction" || action === "updateTransactionStatus") touch_("transactions", result.id);
     if (action === "saveCategory" || action === "toggleCategoryActive") touch_("categories", result.id);
     if (action === "saveAccount") touch_("accounts", result.id);
     if (action === "deleteCategory") touchRemove_("categories", result.id);
     if (action === "deleteAccount") touchRemove_("accounts", result.id);
-    if (action === "toggleMilestone") touch_("milestones", result.id);
+    if (action === "toggleMilestone" || action === "updateMilestone") touch_("milestones", result.id);
+    if (action === "updateTeamLog") touch_("teamLogs", result.id);
+    if (action === "updateProgressLog") touch_("progressLogs", result.id);
+    if (action === "updateBonus") touch_("bonuses", result.id);
+    if (action === "updateTeam") touch_("teams", result.id);
+    if (action === "updateContract") touch_("contracts", result.id);
+    if (action === "updateSite" || action === "saveSiteDetails") touch_("sites", result.id || result.siteId);
     if (action === "deleteBonus" || action === "deleteDailyPlan" || action === "deleteTransaction") {
       /* already removed */
     }
@@ -842,7 +872,7 @@ function addSite_(req) {
   var phases = usesConstructionPhases_(type) ? defaultPhases_(0) : [];
   appendRows_("Sites", [[
     siteId, req.name, req.location || "", type, req.foreman || "", num_(req.budget), num_(req.headcount),
-    req.dueDate || "", 0, JSON.stringify(phases), new Date().toISOString()
+    req.dueDate || "", 0, JSON.stringify(phases), new Date().toISOString(), req.status === "completed" ? "completed" : "active"
   ]]);
   appendRows_("Teams", [[teamId, req.teamName || ("ทีม" + req.name), siteId, type, req.foreman || "", num_(req.headcount)]]);
   touch_("sites", siteId);
@@ -926,18 +956,30 @@ function updateWorker_(req) {
   if (!matches.length) throw new Error("ไม่พบคนงาน");
   var rowIndex = matches[0];
   if (matches.length > 1) {
-    var named = matches.filter(function (idx) { return req.name && String(values[idx][2]) === String(req.name); });
+    var lookupName = req.currentName || req.name;
+    var named = matches.filter(function (idx) { return lookupName && String(values[idx][2]) === String(lookupName); });
     if (named.length === 1) rowIndex = named[0];
     else throw new Error("พบรหัสคนงานซ้ำ กรุณารัน repairDuplicateWorkerIds ก่อนบันทึก");
   }
   var oldTeam = values[rowIndex][4];
   var rowValues = values[rowIndex].slice();
   while (rowValues.length < SHEETS.Workers.length) rowValues.push("");
-  if (req.rename && req.name) rowValues[2] = req.name;
-  if (req.role) rowValues[3] = req.role;
+  if (req.name && (req.rename || req.fullEdit || req.name)) rowValues[2] = req.name;
+  if (req.code != null && String(req.code).trim()) {
+    var nextCode = String(req.code).trim();
+    var clash = false;
+    for (var c = 1; c < values.length; c++) {
+      if (c === rowIndex) continue;
+      if (String(values[c][0]) === nextCode || String(values[c][1]) === nextCode) clash = true;
+    }
+    if (clash) throw new Error("รหัสคนงานนี้ถูกใช้แล้ว");
+    rowValues[1] = nextCode;
+  }
+  if (req.role != null && String(req.role).trim()) rowValues[3] = String(req.role).trim();
   if (req.teamId != null) rowValues[4] = req.teamId;
   if (req.dailyRate != null) rowValues[5] = num_(req.dailyRate);
   if (req.phone != null) rowValues[6] = req.phone;
+  if (req.active != null) rowValues[7] = req.active !== false && req.active !== "false";
   if (req.otRule != null) rowValues[8] = req.otRule || "global";
   writeRow_("Workers", rowIndex + 1, rowValues);
   if (req.dailyRate != null || req.otRule != null) recomputeAttendanceWages_([String(values[rowIndex][0] || req.id)]);
@@ -3144,6 +3186,474 @@ function wageOf_(rate, status, ot, worker, settings) {
 function valuesRowId_(rowNumber, values) {
   if (!rowNumber) return "";
   return values[rowNumber - 1][0];
+}
+
+function ensureSitesSchema_() {
+  var ss = ss_();
+  var sites = (_ctx && _ctx.sheets.Sites) || ss.getSheetByName("Sites");
+  if (!sites) return;
+  if (_ctx) _ctx.sheets.Sites = sites;
+  ensureHeader_(sites, SHEETS.Sites);
+  invalidateSheet_("Sites");
+}
+
+function deleteRowsWhere_(sheetName, collection, matchFn) {
+  if (!sheetExists_(sheetName)) return [];
+  var values = sheetValues_(sheetName);
+  var removed = [];
+  var i;
+  for (i = values.length - 1; i >= 1; i--) {
+    if (!values[i] || values[i][0] === "" || values[i][0] == null) continue;
+    var obj = {};
+    (SHEETS[sheetName] || []).forEach(function (header, idx) { obj[header] = values[i][idx]; });
+    if (!matchFn(obj, values[i])) continue;
+    sheet_(sheetName).deleteRow(i + 1);
+    removed.push(String(values[i][0]));
+    if (collection) touchRemove_(collection, values[i][0]);
+  }
+  if (removed.length) invalidateSheet_(sheetName);
+  return removed;
+}
+
+function writeSheetRowById_(sheetName, id, patchFn) {
+  var values = sheetValues_(sheetName);
+  var i;
+  for (i = 1; i < values.length; i++) {
+    if (String(values[i][0]) !== String(id)) continue;
+    var rowValues = values[i].slice();
+    while (rowValues.length < SHEETS[sheetName].length) rowValues.push("");
+    patchFn(rowValues, values[i]);
+    writeRow_(sheetName, i + 1, rowValues);
+    return rowValues;
+  }
+  return null;
+}
+
+function clearConfirmationsForTeams_(teamIds) {
+  var conf = parseJson_(getMeta_("confirmations"), {});
+  var changed = false;
+  Object.keys(conf || {}).forEach(function (key) {
+    var teamId = String(key).split("|")[1];
+    if (teamIds.indexOf(teamId) >= 0) {
+      delete conf[key];
+      changed = true;
+    }
+  });
+  if (changed) {
+    setMeta_("confirmations", JSON.stringify(conf));
+    if (_ctx) _ctx.includeConfirmations = true;
+  }
+}
+
+function updateSite_(req) {
+  ensureSitesSchema_();
+  var siteId = String(req.id || req.siteId || "").trim();
+  var found = findSiteRow_(siteId);
+  var rowValues = found.values.slice();
+  while (rowValues.length < SHEETS.Sites.length) rowValues.push("");
+  var name = String(req.name || rowValues[1] || "").trim();
+  if (!name) throw new Error("กรุณาใส่ชื่องาน");
+  var nextType = req.type != null ? resolveWorkTypeId_(req.type) : rowValues[3];
+  rowValues[1] = name;
+  if (req.location != null) rowValues[2] = req.location;
+  if (req.foreman != null) rowValues[4] = req.foreman;
+  if (req.budget != null) rowValues[5] = num_(req.budget);
+  if (req.headcount != null) rowValues[6] = num_(req.headcount);
+  if (req.dueDate != null) rowValues[7] = req.dueDate;
+  rowValues[3] = nextType;
+  if (req.status != null) rowValues[11] = req.status === "completed" ? "completed" : "active";
+  var phases = normalizePhases_(rowValues[9], nextType, rowValues[8]);
+  if (usesConstructionPhases_(nextType) && !phases.length) phases = defaultPhases_(rowValues[8]);
+  rowValues[9] = JSON.stringify(phases);
+  writeRow_("Sites", found.row, rowValues);
+  touch_("sites", siteId);
+  var teamId = "";
+  readSheet_("Teams").forEach(function (team) {
+    if (String(team.siteId) !== siteId) return;
+    teamId = team.id;
+    writeSheetRowById_("Teams", team.id, function (vals) {
+      if (req.teamName) vals[1] = req.teamName;
+      vals[3] = nextType;
+      if (req.foreman != null) vals[4] = req.foreman;
+      if (req.headcount != null) vals[5] = num_(req.headcount);
+    });
+    touch_("teams", team.id);
+  });
+  var contractId = "";
+  readSheet_("Contracts").forEach(function (contract) {
+    if (String(contract.siteId) === siteId) contractId = contract.id;
+  });
+  if (nextType === "contract" && !contractId) {
+    var created = addContract_({
+      siteId: siteId,
+      title: name,
+      teamId: teamId,
+      totalValue: req.budget != null ? req.budget : rowValues[5],
+      dueDate: req.dueDate != null ? req.dueDate : rowValues[7]
+    });
+    contractId = created.id;
+  } else if (contractId) {
+    writeSheetRowById_("Contracts", contractId, function (vals) {
+      vals[2] = name;
+      if (req.budget != null) vals[4] = num_(req.budget);
+      if (req.dueDate != null) vals[7] = req.dueDate;
+      if (req.status != null) vals[9] = req.status === "completed" ? "completed" : (vals[9] || "active");
+    });
+    touch_("contracts", contractId);
+  }
+  return { id: siteId, siteId: siteId, teamId: teamId, contractId: contractId };
+}
+
+function deleteSite_(req) {
+  var siteId = String(req.id || req.siteId || "").trim();
+  findSiteRow_(siteId);
+  var teamIds = [];
+  readSheet_("Teams").forEach(function (team) {
+    if (String(team.siteId) === siteId) teamIds.push(String(team.id));
+  });
+  var contractIds = [];
+  readSheet_("Contracts").forEach(function (contract) {
+    if (String(contract.siteId) === siteId) contractIds.push(String(contract.id));
+  });
+  readSheet_("Workers").forEach(function (worker) {
+    if (teamIds.indexOf(String(worker.teamId)) < 0) return;
+    writeSheetRowById_("Workers", worker.id, function (vals) { vals[4] = ""; });
+    touch_("workers", worker.id);
+  });
+  deleteRowsWhere_("Attendance", "attendance", function (row) { return teamIds.indexOf(String(row.teamId)) >= 0; });
+  deleteRowsWhere_("TeamLogs", "teamLogs", function (row) { return teamIds.indexOf(String(row.teamId)) >= 0; });
+  deleteRowsWhere_("DailyPlans", "dailyPlans", function (row) {
+    return String(row.siteId) === siteId || teamIds.indexOf(String(row.teamId)) >= 0;
+  });
+  deleteRowsWhere_("ProgressLogs", "progressLogs", function (row) {
+    return String(row.siteId) === siteId || contractIds.indexOf(String(row.contractId)) >= 0;
+  });
+  deleteRowsWhere_("Milestones", "milestones", function (row) { return contractIds.indexOf(String(row.contractId)) >= 0; });
+  deleteRowsWhere_("Variations", "variations", function (row) { return contractIds.indexOf(String(row.contractId)) >= 0; });
+  deleteRowsWhere_("Contracts", "contracts", function (row) { return String(row.siteId) === siteId; });
+  deleteRowsWhere_("Teams", "teams", function (row) { return String(row.siteId) === siteId; });
+  deleteRowsWhere_("Sites", "sites", function (row) { return String(row.id) === siteId; });
+  readSheetSafe_("Transactions").forEach(function (tx) {
+    if (String(tx.siteId) !== siteId) return;
+    writeSheetRowById_("Transactions", tx.id, function (vals) { vals[2] = ""; });
+    touch_("transactions", tx.id);
+  });
+  clearConfirmationsForTeams_(teamIds);
+  syncAutoTransactions_();
+  return { id: siteId };
+}
+
+function deleteWorker_(req) {
+  var workerId = String(req.id || "").trim();
+  var worker = null;
+  readSheet_("Workers").forEach(function (row) {
+    if (String(row.id) === workerId || String(row.code) === workerId) worker = row;
+  });
+  if (!worker) throw new Error("ไม่พบคนงาน");
+  var teamId = worker.teamId;
+  deleteRowsWhere_("Attendance", "attendance", function (row) { return String(row.workerId) === String(worker.id); });
+  deleteRowsWhere_("Advances", "advances", function (row) { return String(row.workerId) === String(worker.id); });
+  deleteRowsWhere_("Bonuses", "bonuses", function (row) { return String(row.workerId) === String(worker.id); });
+  deleteRowsWhere_("Workers", "workers", function (row) { return String(row.id) === String(worker.id); });
+  if (teamId) recountTeam_(teamId);
+  syncAutoTransactions_();
+  return { id: worker.id };
+}
+
+function updateWorkType_(req) {
+  var id = String(req.id || "").trim();
+  var label = normalizeWorkTypeLabel_(req.label || req.name);
+  if (!id) throw new Error("ไม่พบประเภทงาน");
+  if (!label) throw new Error("กรุณาใส่ชื่อประเภทงาน");
+  var types = getWorkTypes_();
+  var row = findWorkType_(types, id);
+  if (!row || row.id !== id) throw new Error("ไม่พบประเภทงาน");
+  var clash = findWorkType_(types, label);
+  if (clash && clash.id !== id) throw new Error("มีประเภทงานนี้อยู่แล้ว");
+  row.label = label;
+  persistCustomWorkTypes_(types);
+  if (row.isSystem) {
+    var stored = parseJson_(getMeta_("workTypeLabels"), {});
+    stored[id] = label;
+    setMeta_("workTypeLabels", JSON.stringify(stored));
+  }
+  if (_ctx) _ctx.includeWorkTypes = true;
+  return { id: id, workType: row };
+}
+
+function deleteWorkType_(req) {
+  var id = String(req.id || "").trim();
+  var types = getWorkTypes_();
+  var row = findWorkType_(types, id);
+  if (!row || row.id !== id) throw new Error("ไม่พบประเภทงาน");
+  if (row.isSystem || isSystemWorkType_(id)) throw new Error("ลบประเภทงานเริ่มต้นไม่ได้ แต่เปลี่ยนชื่อได้");
+  readSheet_("Sites").forEach(function (site) {
+    if (String(site.type) !== id) return;
+    writeSheetRowById_("Sites", site.id, function (vals) { vals[3] = "construction"; });
+    touch_("sites", site.id);
+  });
+  readSheet_("Teams").forEach(function (team) {
+    if (String(team.workType) !== id) return;
+    writeSheetRowById_("Teams", team.id, function (vals) { vals[3] = "construction"; });
+    touch_("teams", team.id);
+  });
+  persistCustomWorkTypes_(types.filter(function (item) { return item.id !== id; }));
+  return { id: id };
+}
+
+function updateTeam_(req) {
+  var teamId = String(req.id || "").trim();
+  var found = writeSheetRowById_("Teams", teamId, function (vals) {
+    var name = String(req.name || vals[1] || "").trim();
+    if (!name) throw new Error("กรุณาใส่ชื่อทีม");
+    vals[1] = name;
+    if (req.siteId != null) vals[2] = req.siteId;
+    if (req.workType != null) vals[3] = resolveWorkTypeId_(req.workType);
+    if (req.foreman != null) vals[4] = req.foreman;
+  });
+  if (!found) throw new Error("ไม่พบทีม");
+  recountTeam_(teamId);
+  touch_("teams", teamId);
+  return { id: teamId };
+}
+
+function deleteTeam_(req) {
+  var teamId = String(req.id || "").trim();
+  var exists = false;
+  readSheet_("Teams").forEach(function (team) { if (String(team.id) === teamId) exists = true; });
+  if (!exists) throw new Error("ไม่พบทีม");
+  readSheet_("Workers").forEach(function (worker) {
+    if (String(worker.teamId) !== teamId) return;
+    writeSheetRowById_("Workers", worker.id, function (vals) { vals[4] = ""; });
+    touch_("workers", worker.id);
+  });
+  readSheet_("Contracts").forEach(function (contract) {
+    if (String(contract.teamId) !== teamId) return;
+    writeSheetRowById_("Contracts", contract.id, function (vals) { vals[3] = ""; });
+    touch_("contracts", contract.id);
+  });
+  deleteRowsWhere_("Attendance", "attendance", function (row) { return String(row.teamId) === teamId; });
+  deleteRowsWhere_("TeamLogs", "teamLogs", function (row) { return String(row.teamId) === teamId; });
+  deleteRowsWhere_("DailyPlans", "dailyPlans", function (row) { return String(row.teamId) === teamId; });
+  deleteRowsWhere_("Teams", "teams", function (row) { return String(row.id) === teamId; });
+  clearConfirmationsForTeams_([teamId]);
+  syncAutoTransactions_();
+  return { id: teamId };
+}
+
+function deleteAttendance_(req) {
+  var id = String(req.id || "").trim();
+  var removed = deleteRowsWhere_("Attendance", "attendance", function (row) { return String(row.id) === id; });
+  if (!removed.length) throw new Error("ไม่พบบันทึกเช็กชื่อ");
+  syncAutoTransactions_();
+  return { id: id };
+}
+
+function updateTeamLog_(req) {
+  var found = writeSheetRowById_("TeamLogs", req.id, function (vals) {
+    if (req.date) vals[1] = req.date;
+    if (req.output != null) vals[3] = req.output;
+  });
+  if (!found) throw new Error("ไม่พบบันทึกผลงานทีม");
+  touch_("teamLogs", req.id);
+  return { id: req.id };
+}
+
+function deleteTeamLog_(req) {
+  var removed = deleteRowsWhere_("TeamLogs", "teamLogs", function (row) { return String(row.id) === String(req.id); });
+  if (!removed.length) throw new Error("ไม่พบบันทึกผลงานทีม");
+  return { id: req.id };
+}
+
+function updateProgressLog_(req) {
+  var siteId = "";
+  var contractId = "";
+  var found = writeSheetRowById_("ProgressLogs", req.id, function (vals) {
+    siteId = vals[1];
+    contractId = vals[3];
+    if (req.date) vals[4] = req.date;
+    if (req.percent != null) vals[5] = num_(req.percent);
+    if (req.note != null) vals[6] = req.note;
+  });
+  if (!found) throw new Error("ไม่พบบันทึกความคืบหน้า");
+  if (siteId && req.percent != null) updateSiteField_(siteId, "progress", num_(req.percent));
+  if (contractId && req.percent != null) updateContractField_(contractId, "progress", num_(req.percent));
+  touch_("progressLogs", req.id);
+  if (siteId) touch_("sites", siteId);
+  if (contractId) touch_("contracts", contractId);
+  return { id: req.id, siteId: siteId, contractId: contractId };
+}
+
+function deleteProgressLog_(req) {
+  var removed = deleteRowsWhere_("ProgressLogs", "progressLogs", function (row) { return String(row.id) === String(req.id); });
+  if (!removed.length) throw new Error("ไม่พบบันทึกความคืบหน้า");
+  return { id: req.id };
+}
+
+function updateContract_(req) {
+  var found = writeSheetRowById_("Contracts", req.id, function (vals) {
+    if (req.title != null) {
+      var title = String(req.title).trim();
+      if (!title) throw new Error("กรุณาใส่ชื่อสัญญา");
+      vals[2] = title;
+    }
+    if (req.totalValue != null) vals[4] = num_(req.totalValue);
+    if (req.retentionPct != null) vals[5] = num_(req.retentionPct);
+    if (req.dueDate != null) vals[7] = req.dueDate;
+    if (req.progress != null) vals[8] = num_(req.progress);
+    if (req.status != null) vals[9] = req.status === "completed" ? "completed" : "active";
+  });
+  if (!found) throw new Error("ไม่พบสัญญา");
+  touch_("contracts", req.id);
+  return { id: req.id };
+}
+
+function deleteContract_(req) {
+  var contractId = String(req.id || "").trim();
+  var exists = false;
+  readSheet_("Contracts").forEach(function (row) { if (String(row.id) === contractId) exists = true; });
+  if (!exists) throw new Error("ไม่พบสัญญา");
+  deleteRowsWhere_("Milestones", "milestones", function (row) { return String(row.contractId) === contractId; });
+  deleteRowsWhere_("Variations", "variations", function (row) { return String(row.contractId) === contractId; });
+  deleteRowsWhere_("ProgressLogs", "progressLogs", function (row) { return String(row.contractId) === contractId; });
+  deleteRowsWhere_("Contracts", "contracts", function (row) { return String(row.id) === contractId; });
+  syncAutoTransactions_();
+  return { id: contractId };
+}
+
+function updateMilestone_(req) {
+  var contractId = "";
+  var found = writeSheetRowById_("Milestones", req.id, function (vals) {
+    contractId = vals[1];
+    if (req.name != null) {
+      var name = String(req.name).trim();
+      if (!name) throw new Error("กรุณาใส่ชื่องวดงาน");
+      vals[2] = name;
+    }
+    if (req.amount != null) vals[3] = num_(req.amount);
+    if (req.dueDate != null) vals[4] = req.dueDate;
+  });
+  if (!found) throw new Error("ไม่พบงวดงาน");
+  recalcContractPaid_(contractId);
+  upsertMilestoneTransaction_(req.id);
+  touch_("milestones", req.id);
+  touch_("contracts", contractId);
+  return { id: req.id, contractId: contractId };
+}
+
+function deleteMilestone_(req) {
+  var contractId = "";
+  readSheet_("Milestones").forEach(function (row) {
+    if (String(row.id) === String(req.id)) contractId = row.contractId;
+  });
+  var removed = deleteRowsWhere_("Milestones", "milestones", function (row) { return String(row.id) === String(req.id); });
+  if (!removed.length) throw new Error("ไม่พบงวดงาน");
+  if (contractId) {
+    recalcContractPaid_(contractId);
+    touch_("contracts", contractId);
+  }
+  upsertMilestoneTransaction_(req.id);
+  return { id: req.id, contractId: contractId };
+}
+
+function applyVariationToContract_(contractId, type, amount, reverse) {
+  writeSheetRowById_("Contracts", contractId, function (vals) {
+    var total = num_(vals[4]);
+    var value = num_(amount);
+    var sign = reverse ? -1 : 1;
+    if (type === "reduce") total = Math.max(0, total - sign * value);
+    else total = Math.max(0, total + sign * value);
+    vals[4] = total;
+  });
+  touch_("contracts", contractId);
+}
+
+function updateVariation_(req) {
+  var current = null;
+  readSheet_("Variations").forEach(function (row) {
+    if (String(row.id) === String(req.id)) current = row;
+  });
+  if (!current) throw new Error("ไม่พบงานเพิ่ม-ลด");
+  applyVariationToContract_(current.contractId, current.type, current.amount, true);
+  writeSheetRowById_("Variations", req.id, function (vals) {
+    if (req.type != null) vals[2] = req.type;
+    if (req.title != null) {
+      var title = String(req.title).trim();
+      if (!title) throw new Error("กรุณาใส่ชื่องาน");
+      vals[3] = title;
+    }
+    if (req.amount != null) vals[4] = num_(req.amount);
+    if (req.date != null) vals[5] = req.date;
+    if (req.note != null) vals[6] = req.note;
+  });
+  var next = { type: req.type != null ? req.type : current.type, amount: req.amount != null ? req.amount : current.amount };
+  applyVariationToContract_(current.contractId, next.type, next.amount, false);
+  upsertVariationTransaction_(req.id);
+  touch_("variations", req.id);
+  return { id: req.id, contractId: current.contractId };
+}
+
+function deleteVariation_(req) {
+  var current = null;
+  readSheet_("Variations").forEach(function (row) {
+    if (String(row.id) === String(req.id)) current = row;
+  });
+  if (!current) throw new Error("ไม่พบงานเพิ่ม-ลด");
+  applyVariationToContract_(current.contractId, current.type, current.amount, true);
+  deleteRowsWhere_("Variations", "variations", function (row) { return String(row.id) === String(req.id); });
+  upsertVariationTransaction_(req.id);
+  return { id: req.id, contractId: current.contractId };
+}
+
+function updateAdvance_(req) {
+  var current = null;
+  readSheet_("Advances").forEach(function (row) {
+    if (String(row.id) === String(req.id)) current = row;
+  });
+  if (!current) throw new Error("ไม่พบรายการเบิก");
+  writeSheetRowById_("Advances", req.id, function (vals) {
+    if (String(current.status) === "deducted") {
+      if (req.note != null) vals[4] = req.note;
+      vals[10] = new Date().toISOString();
+      return;
+    }
+    if (req.workerId != null) vals[1] = req.workerId;
+    if (req.type != null) vals[2] = req.type;
+    if (req.amount != null) {
+      if (!(num_(req.amount) > 0)) throw new Error("กรุณาใส่จำนวนเงิน");
+      vals[3] = num_(req.amount);
+    }
+    if (req.note != null) vals[4] = req.note;
+    vals[10] = new Date().toISOString();
+  });
+  upsertAdvanceTransaction_(req.id);
+  touch_("advances", req.id);
+  return { id: req.id };
+}
+
+function deleteAdvance_(req) {
+  var removed = deleteRowsWhere_("Advances", "advances", function (row) { return String(row.id) === String(req.id); });
+  if (!removed.length) throw new Error("ไม่พบรายการเบิก");
+  upsertAdvanceTransaction_(req.id);
+  return { id: req.id };
+}
+
+function updateBonus_(req) {
+  ensurePayrollSchema_();
+  var found = writeSheetRowById_("Bonuses", req.id, function (vals) {
+    if (req.date != null) vals[1] = req.date;
+    if (req.workerId != null) vals[2] = req.workerId;
+    if (req.category != null) vals[4] = req.category;
+    if (req.amount != null) {
+      if (!(num_(req.amount) > 0)) throw new Error("กรุณาใส่จำนวนเงิน");
+      vals[5] = num_(req.amount);
+    }
+    if (req.reason != null) vals[6] = req.reason;
+  });
+  if (!found) throw new Error("ไม่พบรายการเงินเพิ่ม");
+  touch_("bonuses", req.id);
+  upsertBonusTransaction_(req.id);
+  return { id: req.id };
 }
 
 function json_(obj) {

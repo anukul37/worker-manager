@@ -184,6 +184,7 @@
         };
       });
     }
+    if (!site.status) site.status = "active";
     return site;
   }
 
@@ -808,6 +809,380 @@
     return { synced: true };
   }
 
+  function recountTeams(data) {
+    (data.teams || []).forEach(function (team) {
+      team.headcount = (data.workers || []).filter(function (w) {
+        return w.teamId === team.id && w.active !== false;
+      }).length;
+    });
+  }
+
+  function recalcContractFromMilestones(data, contractId) {
+    const contract = (data.contracts || []).find(function (c) { return c.id === contractId; });
+    if (!contract) return null;
+    const all = (data.milestones || []).filter(function (m) { return m.contractId === contractId; });
+    const done = all.filter(function (m) { return m.status === "paid"; });
+    contract.paidAmount = done.reduce(function (s, m) { return s + (Number(m.amount) || 0); }, 0);
+    contract.progress = all.length ? Math.round((done.length / all.length) * 100) : contract.progress;
+    contract.status = all.length && done.length === all.length ? "completed" : (contract.status === "completed" ? "active" : (contract.status || "active"));
+    return contract;
+  }
+
+  function applyVariationDelta(contract, type, amount, reverse) {
+    if (!contract) return;
+    const value = Number(amount) || 0;
+    const sign = reverse ? -1 : 1;
+    if (type === "reduce") contract.totalValue = Math.max(0, (Number(contract.totalValue) || 0) - sign * value);
+    else contract.totalValue = Math.max(0, (Number(contract.totalValue) || 0) + sign * value);
+  }
+
+  function siteLinkSummary(data, siteId) {
+    const teams = (data.teams || []).filter(function (t) { return t.siteId === siteId; });
+    const teamIds = teams.map(function (t) { return t.id; });
+    const contracts = (data.contracts || []).filter(function (c) { return c.siteId === siteId; });
+    const contractIds = contracts.map(function (c) { return c.id; });
+    return {
+      teams: teams.length,
+      workers: (data.workers || []).filter(function (w) { return teamIds.indexOf(w.teamId) >= 0; }).length,
+      attendance: (data.attendance || []).filter(function (a) { return teamIds.indexOf(a.teamId) >= 0; }).length,
+      contracts: contracts.length,
+      milestones: (data.milestones || []).filter(function (m) { return contractIds.indexOf(m.contractId) >= 0; }).length,
+      variations: (data.variations || []).filter(function (v) { return contractIds.indexOf(v.contractId) >= 0; }).length,
+      plans: (data.dailyPlans || []).filter(function (p) { return p.siteId === siteId; }).length,
+      logs: (data.progressLogs || []).filter(function (l) { return l.siteId === siteId; }).length
+    };
+  }
+
+  function updateSiteLocal(data, payload) {
+    const site = siteById(data, payload.id || payload.siteId);
+    if (!site) throw new Error("ไม่พบไซต์");
+    const name = String(payload.name || site.name || "").trim();
+    if (!name) throw new Error("กรุณาใส่ชื่องาน");
+    const nextType = payload.type != null ? resolveWorkTypeId(data, payload.type) : site.type;
+    site.name = name;
+    if (payload.location != null) site.location = String(payload.location);
+    if (payload.foreman != null) site.foreman = String(payload.foreman);
+    if (payload.budget != null) site.budget = Number(payload.budget) || 0;
+    if (payload.headcount != null) site.headcount = Number(payload.headcount) || 0;
+    if (payload.dueDate != null) site.dueDate = payload.dueDate;
+    if (payload.status != null) site.status = payload.status === "completed" ? "completed" : "active";
+    const typeChanged = nextType !== site.type;
+    site.type = nextType;
+    if (typeChanged) {
+      normalizeSite(site);
+      if (usesConstructionPhases(nextType) && !(site.phases && site.phases.length)) {
+        site.phases = defaultPhases(site.progress || 0);
+      }
+      if (!usesConstructionPhases(nextType)) site.phases = site.phases || [];
+    }
+    const team = (data.teams || []).find(function (t) { return t.siteId === site.id; });
+    if (team) {
+      if (payload.teamName) team.name = String(payload.teamName).trim();
+      team.workType = nextType;
+      if (payload.foreman != null) team.foreman = site.foreman;
+      if (payload.headcount != null) team.headcount = site.headcount;
+    }
+    let contract = (data.contracts || []).find(function (c) { return c.siteId === site.id; }) || null;
+    if (nextType === "contract" && !contract) {
+      contract = {
+        id: payload.contractId || uid("C"),
+        siteId: site.id,
+        title: site.name,
+        teamId: team ? team.id : "",
+        totalValue: Number(site.budget) || 0,
+        retentionPct: 5,
+        paidAmount: 0,
+        dueDate: site.dueDate || "",
+        progress: 0,
+        status: "active"
+      };
+      data.contracts.push(contract);
+      const total = contract.totalValue;
+      const parts = [0.3, 0.4, 0.3];
+      ["งวด 1 เริ่มงาน", "งวด 2 งานกลางทาง", "งวด 3 ส่งมอบ"].forEach(function (msName, i) {
+        data.milestones.push({
+          id: uid("M"),
+          contractId: contract.id,
+          name: msName,
+          amount: Math.round(total * parts[i]),
+          dueDate: site.dueDate || "",
+          status: "pending",
+          paidAt: ""
+        });
+      });
+    } else if (contract) {
+      contract.title = site.name;
+      if (payload.budget != null) contract.totalValue = Number(payload.budget) || 0;
+      if (payload.dueDate != null) contract.dueDate = site.dueDate;
+      if (payload.status != null) contract.status = site.status === "completed" ? "completed" : (contract.status || "active");
+    }
+    syncAutoTransactionsLocal(data);
+    return { site: site, team: team || null, contract: contract };
+  }
+
+  function deleteSiteLocal(data, siteId) {
+    const site = siteById(data, siteId);
+    if (!site) throw new Error("ไม่พบไซต์");
+    const teamIds = (data.teams || []).filter(function (t) { return t.siteId === site.id; }).map(function (t) { return t.id; });
+    const contractIds = (data.contracts || []).filter(function (c) { return c.siteId === site.id; }).map(function (c) { return c.id; });
+    (data.workers || []).forEach(function (w) {
+      if (teamIds.indexOf(w.teamId) >= 0) w.teamId = "";
+    });
+    data.sites = data.sites.filter(function (s) { return s.id !== site.id; });
+    data.teams = data.teams.filter(function (t) { return t.siteId !== site.id; });
+    data.contracts = data.contracts.filter(function (c) { return c.siteId !== site.id; });
+    data.milestones = data.milestones.filter(function (m) { return contractIds.indexOf(m.contractId) < 0; });
+    data.variations = data.variations.filter(function (v) { return contractIds.indexOf(v.contractId) < 0; });
+    data.progressLogs = data.progressLogs.filter(function (l) { return l.siteId !== site.id && contractIds.indexOf(l.contractId) < 0; });
+    data.teamLogs = data.teamLogs.filter(function (l) { return teamIds.indexOf(l.teamId) < 0; });
+    data.dailyPlans = data.dailyPlans.filter(function (p) { return p.siteId !== site.id && teamIds.indexOf(p.teamId) < 0; });
+    data.attendance = data.attendance.filter(function (a) { return teamIds.indexOf(a.teamId) < 0; });
+    (data.transactions || []).forEach(function (tx) {
+      if (tx.siteId === site.id) tx.siteId = "";
+    });
+    if (data.confirmations) {
+      Object.keys(data.confirmations).forEach(function (key) {
+        const teamId = String(key).split("|")[1];
+        if (teamIds.indexOf(teamId) >= 0) delete data.confirmations[key];
+      });
+    }
+    recountTeams(data);
+    syncAutoTransactionsLocal(data);
+    return { id: site.id, unlinkedWorkers: true };
+  }
+
+  function deleteWorkerLocal(data, workerId) {
+    const worker = workerById(data, workerId);
+    if (!worker) throw new Error("ไม่พบคนงาน");
+    data.workers = data.workers.filter(function (w) { return String(w.id) !== String(worker.id); });
+    data.attendance = data.attendance.filter(function (a) { return String(a.workerId) !== String(worker.id); });
+    data.advances = data.advances.filter(function (a) { return String(a.workerId) !== String(worker.id); });
+    data.bonuses = data.bonuses.filter(function (b) { return String(b.workerId) !== String(worker.id); });
+    recountTeams(data);
+    syncAutoTransactionsLocal(data);
+    return { id: worker.id };
+  }
+
+  function updateWorkTypeLocal(data, payload) {
+    const id = String(payload.id || "").trim();
+    const label = global.MockData.normalizeWorkTypeLabel
+      ? global.MockData.normalizeWorkTypeLabel(payload.label || payload.name)
+      : String(payload.label || payload.name || "").trim();
+    if (!id) throw new Error("ไม่พบประเภทงาน");
+    if (!label) throw new Error("กรุณาใส่ชื่อประเภทงาน");
+    data.workTypes = workTypesOf(data);
+    const row = data.workTypes.find(function (item) { return item.id === id; });
+    if (!row) throw new Error("ไม่พบประเภทงาน");
+    const clash = data.workTypes.find(function (item) {
+      return item.id !== id && String(item.label) === label;
+    });
+    if (clash) throw new Error("มีประเภทงานนี้อยู่แล้ว");
+    row.label = label;
+    return { workType: row, id: row.id };
+  }
+
+  function deleteWorkTypeLocal(data, id) {
+    data.workTypes = workTypesOf(data);
+    const row = data.workTypes.find(function (item) { return String(item.id) === String(id); });
+    if (!row) throw new Error("ไม่พบประเภทงาน");
+    if (row.isSystem) throw new Error("ลบประเภทงานเริ่มต้นไม่ได้ แต่เปลี่ยนชื่อได้");
+    (data.sites || []).forEach(function (site) {
+      if (site.type === row.id) site.type = "construction";
+    });
+    (data.teams || []).forEach(function (team) {
+      if (team.workType === row.id) team.workType = "construction";
+    });
+    data.workTypes = data.workTypes.filter(function (item) { return item.id !== row.id; });
+    return { id: row.id };
+  }
+
+  function updateTeamLocal(data, payload) {
+    const team = teamById(data, payload.id);
+    if (!team) throw new Error("ไม่พบทีม");
+    const name = String(payload.name || team.name || "").trim();
+    if (!name) throw new Error("กรุณาใส่ชื่อทีม");
+    team.name = name;
+    if (payload.foreman != null) team.foreman = String(payload.foreman);
+    if (payload.siteId != null) team.siteId = payload.siteId;
+    if (payload.workType != null) team.workType = resolveWorkTypeId(data, payload.workType);
+    recountTeams(data);
+    return { team: team, id: team.id };
+  }
+
+  function deleteTeamLocal(data, teamId) {
+    const team = teamById(data, teamId);
+    if (!team) throw new Error("ไม่พบทีม");
+    (data.workers || []).forEach(function (w) {
+      if (w.teamId === team.id) w.teamId = "";
+    });
+    data.teams = data.teams.filter(function (t) { return t.id !== team.id; });
+    data.teamLogs = data.teamLogs.filter(function (l) { return l.teamId !== team.id; });
+    data.dailyPlans = data.dailyPlans.filter(function (p) { return p.teamId !== team.id; });
+    data.attendance = data.attendance.filter(function (a) { return a.teamId !== team.id; });
+    (data.contracts || []).forEach(function (c) {
+      if (c.teamId === team.id) c.teamId = "";
+    });
+    if (data.confirmations) {
+      Object.keys(data.confirmations).forEach(function (key) {
+        if (String(key).split("|")[1] === team.id) delete data.confirmations[key];
+      });
+    }
+    syncAutoTransactionsLocal(data);
+    return { id: team.id };
+  }
+
+  function updateContractLocal(data, payload) {
+    const contract = (data.contracts || []).find(function (c) { return String(c.id) === String(payload.id); });
+    if (!contract) throw new Error("ไม่พบสัญญา");
+    if (payload.title != null) {
+      const title = String(payload.title).trim();
+      if (!title) throw new Error("กรุณาใส่ชื่อสัญญา");
+      contract.title = title;
+    }
+    if (payload.totalValue != null) contract.totalValue = Number(payload.totalValue) || 0;
+    if (payload.dueDate != null) contract.dueDate = payload.dueDate;
+    if (payload.retentionPct != null) contract.retentionPct = Number(payload.retentionPct) || 0;
+    if (payload.status != null) contract.status = payload.status === "completed" ? "completed" : "active";
+    if (payload.progress != null) contract.progress = Math.max(0, Math.min(100, Number(payload.progress) || 0));
+    const site = siteById(data, contract.siteId);
+    if (site && payload.title != null) site.name = contract.title;
+    if (site && payload.totalValue != null) site.budget = contract.totalValue;
+    if (site && payload.dueDate != null) site.dueDate = contract.dueDate;
+    syncAutoTransactionsLocal(data);
+    return { contract: contract, id: contract.id };
+  }
+
+  function deleteContractLocal(data, contractId) {
+    const contract = (data.contracts || []).find(function (c) { return String(c.id) === String(contractId); });
+    if (!contract) throw new Error("ไม่พบสัญญา");
+    data.contracts = data.contracts.filter(function (c) { return c.id !== contract.id; });
+    data.milestones = data.milestones.filter(function (m) { return m.contractId !== contract.id; });
+    data.variations = data.variations.filter(function (v) { return v.contractId !== contract.id; });
+    data.progressLogs = data.progressLogs.filter(function (l) { return l.contractId !== contract.id; });
+    syncAutoTransactionsLocal(data);
+    return { id: contract.id };
+  }
+
+  function updateMilestoneLocal(data, payload) {
+    const ms = (data.milestones || []).find(function (m) { return String(m.id) === String(payload.id); });
+    if (!ms) throw new Error("ไม่พบงวดงาน");
+    if (payload.name != null) {
+      const name = String(payload.name).trim();
+      if (!name) throw new Error("กรุณาใส่ชื่องวดงาน");
+      ms.name = name;
+    }
+    if (payload.amount != null) ms.amount = Number(payload.amount) || 0;
+    if (payload.dueDate != null) ms.dueDate = payload.dueDate;
+    const contract = recalcContractFromMilestones(data, ms.contractId);
+    syncAutoTransactionsLocal(data);
+    return { milestone: ms, contract: contract, id: ms.id };
+  }
+
+  function deleteMilestoneLocal(data, id) {
+    const ms = (data.milestones || []).find(function (m) { return String(m.id) === String(id); });
+    if (!ms) throw new Error("ไม่พบงวดงาน");
+    data.milestones = data.milestones.filter(function (m) { return m.id !== ms.id; });
+    const contract = recalcContractFromMilestones(data, ms.contractId);
+    syncAutoTransactionsLocal(data);
+    return { id: ms.id, contract: contract };
+  }
+
+  function updateVariationLocal(data, payload) {
+    const vo = (data.variations || []).find(function (v) { return String(v.id) === String(payload.id); });
+    if (!vo) throw new Error("ไม่พบงานเพิ่ม-ลด");
+    const contract = (data.contracts || []).find(function (c) { return c.id === vo.contractId; });
+    applyVariationDelta(contract, vo.type, vo.amount, true);
+    if (payload.title != null) {
+      const title = String(payload.title).trim();
+      if (!title) throw new Error("กรุณาใส่ชื่องาน");
+      vo.title = title;
+    }
+    if (payload.type != null) vo.type = payload.type;
+    if (payload.amount != null) vo.amount = Number(payload.amount) || 0;
+    if (payload.date != null) vo.date = payload.date;
+    if (payload.note != null) vo.note = String(payload.note);
+    applyVariationDelta(contract, vo.type, vo.amount, false);
+    syncAutoTransactionsLocal(data);
+    return { variation: vo, contract: contract, id: vo.id };
+  }
+
+  function deleteVariationLocal(data, id) {
+    const vo = (data.variations || []).find(function (v) { return String(v.id) === String(id); });
+    if (!vo) throw new Error("ไม่พบงานเพิ่ม-ลด");
+    const contract = (data.contracts || []).find(function (c) { return c.id === vo.contractId; });
+    applyVariationDelta(contract, vo.type, vo.amount, true);
+    data.variations = data.variations.filter(function (v) { return v.id !== vo.id; });
+    syncAutoTransactionsLocal(data);
+    return { id: vo.id, contract: contract };
+  }
+
+  function updateAdvanceLocal(data, payload) {
+    const adv = (data.advances || []).find(function (a) { return String(a.id) === String(payload.id); });
+    if (!adv) throw new Error("ไม่พบรายการเบิก");
+    if (adv.status === "deducted") {
+      if (payload.note != null) adv.note = String(payload.note);
+      adv.updatedAt = new Date().toISOString();
+      return { advance: adv, id: adv.id };
+    }
+    if (payload.amount != null) {
+      const amount = Number(payload.amount) || 0;
+      if (!(amount > 0)) throw new Error("กรุณาใส่จำนวนเงิน");
+      adv.amount = amount;
+    }
+    if (payload.type != null) adv.type = payload.type;
+    if (payload.note != null) adv.note = String(payload.note);
+    if (payload.workerId != null) adv.workerId = payload.workerId;
+    adv.updatedAt = new Date().toISOString();
+    syncAutoTransactionsLocal(data);
+    return { advance: adv, id: adv.id };
+  }
+
+  function updateBonusLocal(data, payload) {
+    const bonus = (data.bonuses || []).find(function (b) { return String(b.id) === String(payload.id); });
+    if (!bonus) throw new Error("ไม่พบรายการเงินเพิ่ม");
+    if (payload.amount != null) {
+      const amount = Number(payload.amount) || 0;
+      if (!(amount > 0)) throw new Error("กรุณาใส่จำนวนเงิน");
+      bonus.amount = amount;
+    }
+    if (payload.date != null) bonus.date = payload.date;
+    if (payload.category != null) bonus.category = payload.category;
+    if (payload.reason != null) bonus.reason = String(payload.reason);
+    if (payload.workerId != null) bonus.workerId = payload.workerId;
+    syncAutoTransactionsLocal(data);
+    return { bonus: bonus, id: bonus.id };
+  }
+
+  function entityDeleteConfirm(kind, row, extra) {
+    row = row || {};
+    extra = extra || {};
+    const name = String(row.name || row.title || row.taskTitle || row.label || row.output || row.note || "รายการนี้").trim() || "รายการนี้";
+    const labels = {
+      site: "งาน / ไซต์",
+      worker: "คนงาน",
+      workType: "ประเภทงาน",
+      team: "ทีม",
+      attendance: "บันทึกเช็กชื่อ",
+      teamLog: "บันทึกผลงานทีม",
+      progressLog: "บันทึกความคืบหน้า",
+      contract: "สัญญา",
+      milestone: "งวดงาน",
+      variation: "งานเพิ่ม-ลด",
+      advance: "รายการเบิก",
+      bonus: "เงินเพิ่ม",
+      plan: "แผนงาน",
+      phase: "เฟสงาน"
+    };
+    let body = "ต้องการลบ" + (labels[kind] || "รายการ") + " \"" + name + "\" หรือไม่ การลบนี้ย้อนกลับไม่ได้";
+    if (extra.warning) body += " " + extra.warning;
+    return {
+      title: "ยืนยันการลบ",
+      body: body,
+      confirmLabel: "ยืนยันลบ",
+      cancelLabel: "ยกเลิก"
+    };
+  }
+
   function applyLocal(data, action, payload) {
     const now = new Date().toISOString();
     payload = payload || {};
@@ -832,6 +1207,7 @@
         headcount: Number(payload.headcount) || 0,
         dueDate: payload.dueDate || "",
         progress: 0,
+        status: payload.status || "active",
         phases: usesConstructionPhases(type) ? defaultPhases(0).map(function (p) { p.progress = 0; return p; }) : []
       };
       data.sites.push(site);
@@ -929,18 +1305,28 @@
     }
 
     if (action === "updateWorker") {
-      const worker = workerById(data, payload.id, payload.name);
+      const worker = workerById(data, payload.id, payload.currentName || payload.name);
       if (!worker) throw new Error("ไม่พบคนงาน");
       if (payload.dailyRate != null) worker.dailyRate = Number(payload.dailyRate) || 0;
       if (payload.otRule != null) worker.otRule = payload.otRule || "global";
       if (payload.teamId != null) worker.teamId = payload.teamId;
-      if (payload.role) worker.role = payload.role;
+      if (payload.role != null && String(payload.role).trim()) worker.role = String(payload.role).trim();
       if (payload.phone != null) worker.phone = payload.phone;
-      if (payload.name && worker.name !== payload.name && payload.rename) worker.name = payload.name;
+      if (payload.name && (payload.rename || payload.fullEdit)) worker.name = String(payload.name).trim();
+      if (payload.code != null && String(payload.code).trim()) {
+        const nextCode = String(payload.code).trim();
+        const clash = (data.workers || []).find(function (w) {
+          return String(w.id) !== String(worker.id) && (String(w.code) === nextCode || String(w.id) === nextCode);
+        });
+        if (clash) throw new Error("รหัสคนงานนี้ถูกใช้แล้ว");
+        worker.code = nextCode;
+      }
+      if (payload.active != null) worker.active = payload.active !== false && payload.active !== "false";
       if (payload.dailyRate != null || payload.otRule != null) recomputeAttendanceWages(data, [worker.id]);
       data.teams.forEach(function (team) {
         team.headcount = data.workers.filter(function (w) { return w.teamId === team.id && w.active !== false; }).length;
       });
+      syncAutoTransactionsLocal(data);
       return { worker: worker };
     }
 
@@ -1598,6 +1984,128 @@
       return { copied: copied, skipped: skipped, sourceDate: sourceDate, targetDate: targetDate };
     }
 
+    if (action === "updateSite" || action === "saveSiteDetails") {
+      return updateSiteLocal(data, payload);
+    }
+
+    if (action === "deleteSite") {
+      return deleteSiteLocal(data, payload.id || payload.siteId);
+    }
+
+    if (action === "deleteWorker") {
+      return deleteWorkerLocal(data, payload.id);
+    }
+
+    if (action === "updateWorkType") {
+      return updateWorkTypeLocal(data, payload);
+    }
+
+    if (action === "deleteWorkType") {
+      return deleteWorkTypeLocal(data, payload.id);
+    }
+
+    if (action === "updateTeam") {
+      return updateTeamLocal(data, payload);
+    }
+
+    if (action === "deleteTeam") {
+      return deleteTeamLocal(data, payload.id);
+    }
+
+    if (action === "deleteAttendance") {
+      const row = (data.attendance || []).find(function (a) { return String(a.id) === String(payload.id); });
+      if (!row) throw new Error("ไม่พบบันทึกเช็กชื่อ");
+      data.attendance = data.attendance.filter(function (a) { return String(a.id) !== String(payload.id); });
+      if (payload.date && payload.teamId && data.confirmations) {
+        delete data.confirmations[payload.date + "|" + payload.teamId];
+      } else if (row.date && row.teamId && data.confirmations) {
+        delete data.confirmations[row.date + "|" + row.teamId];
+      }
+      syncAutoTransactionsLocal(data);
+      return { id: payload.id };
+    }
+
+    if (action === "updateTeamLog") {
+      const log = (data.teamLogs || []).find(function (l) { return String(l.id) === String(payload.id); });
+      if (!log) throw new Error("ไม่พบบันทึกผลงานทีม");
+      if (payload.date) log.date = payload.date;
+      if (payload.output != null) log.output = String(payload.output);
+      if (payload.photos) log.photos = payload.photos;
+      return { log: log, id: log.id };
+    }
+
+    if (action === "deleteTeamLog") {
+      const log = (data.teamLogs || []).find(function (l) { return String(l.id) === String(payload.id); });
+      if (!log) throw new Error("ไม่พบบันทึกผลงานทีม");
+      data.teamLogs = data.teamLogs.filter(function (l) { return String(l.id) !== String(payload.id); });
+      return { id: payload.id };
+    }
+
+    if (action === "updateProgressLog") {
+      const log = (data.progressLogs || []).find(function (l) { return String(l.id) === String(payload.id); });
+      if (!log) throw new Error("ไม่พบบันทึกความคืบหน้า");
+      if (payload.date) log.date = payload.date;
+      if (payload.percent != null) log.percent = Number(payload.percent) || 0;
+      if (payload.note != null) log.note = String(payload.note);
+      if (payload.photos) log.photos = payload.photos;
+      if (log.siteId && payload.percent != null) {
+        const site = siteById(data, log.siteId);
+        if (site) site.progress = Number(payload.percent) || site.progress;
+      }
+      if (log.contractId && payload.percent != null) {
+        const contract = (data.contracts || []).find(function (c) { return c.id === log.contractId; });
+        if (contract) contract.progress = Number(payload.percent) || contract.progress;
+      }
+      return { log: log, id: log.id };
+    }
+
+    if (action === "deleteProgressLog") {
+      const log = (data.progressLogs || []).find(function (l) { return String(l.id) === String(payload.id); });
+      if (!log) throw new Error("ไม่พบบันทึกความคืบหน้า");
+      data.progressLogs = data.progressLogs.filter(function (l) { return String(l.id) !== String(payload.id); });
+      return { id: payload.id };
+    }
+
+    if (action === "updateContract") {
+      return updateContractLocal(data, payload);
+    }
+
+    if (action === "deleteContract") {
+      return deleteContractLocal(data, payload.id);
+    }
+
+    if (action === "updateMilestone") {
+      return updateMilestoneLocal(data, payload);
+    }
+
+    if (action === "deleteMilestone") {
+      return deleteMilestoneLocal(data, payload.id);
+    }
+
+    if (action === "updateVariation") {
+      return updateVariationLocal(data, payload);
+    }
+
+    if (action === "deleteVariation") {
+      return deleteVariationLocal(data, payload.id);
+    }
+
+    if (action === "updateAdvance") {
+      return updateAdvanceLocal(data, payload);
+    }
+
+    if (action === "deleteAdvance") {
+      const adv = (data.advances || []).find(function (a) { return String(a.id) === String(payload.id); });
+      if (!adv) throw new Error("ไม่พบรายการเบิก");
+      data.advances = data.advances.filter(function (a) { return String(a.id) !== String(payload.id); });
+      syncAutoTransactionsLocal(data);
+      return { id: payload.id };
+    }
+
+    if (action === "updateBonus") {
+      return updateBonusLocal(data, payload);
+    }
+
     throw new Error("ไม่รู้จักคำสั่ง " + action);
   }
 
@@ -1957,6 +2465,8 @@
     applyDelta: applyDelta,
     applyLocal: applyLocal,
     financeDeleteConfirm: financeDeleteConfirm,
+    entityDeleteConfirm: entityDeleteConfirm,
+    siteLinkSummary: siteLinkSummary,
     mergeWriteResponse: mergeWriteResponse,
     normalizeLive: normalizeLive,
     wageOf: wageOf,
