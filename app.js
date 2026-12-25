@@ -995,7 +995,7 @@
         kpiCard("ยอดสุทธิต้องจ่าย", money(totals.payableRemain), "คงเหลือที่ต้องจ่ายจริง · จ่ายแล้ว " + money(totals.paidNet), "navy", "Σ") +
       "</section>" +
       '<section class="card"><div class="card-head"><h2>จ่ายค่าแรง / ปิดยอด</h2><span class="note">ใช้ได้แม้ยังไม่ถึงรอบบิล เช่น งานเสร็จก่อนกำหนด</span></div>' +
-        '<p class="note">ค่าแรง OT และเงินเพิ่มถูกดึงเข้ารายรับ–รายจ่ายจากเช็กชื่อและเงินเพิ่มแล้ว การกดจ่ายที่นี่เป็นการปิดยอดคนงาน จึงไม่บวกยอดรายจ่ายซ้ำ</p>' +
+        '<p class="note">ยอดที่กดจ่ายที่นี่คือเงินคงเหลือหลังหักเบิก และจะถูกบันทึกเป็นรายจ่ายในหน้ารายรับ–รายจ่าย คู่กับรายการเบิกรายคนที่จ่ายไปแล้ว</p>' +
         '<div class="payroll-actions" style="margin-top:10px">' +
           '<button class="btn finance-new-btn" id="payAllPayroll" type="button"' + (payable.length ? "" : " disabled") + ">จ่ายทั้งหมด / ปิดยอดทั้งหมด (" + payable.length + " คน · " + money(payable.reduce(function (s, r) { return s + r.pay.remain; }, 0)) + ")</button>" +
           '<button class="btn sm" data-pay-tab="history" type="button">ดูประวัติจ่ายค่าแรง</button>' +
@@ -1213,6 +1213,7 @@
 
   function financeRows() {
     return (state.data.transactions || []).filter(function (t) {
+      if (t.source === "auto_wage" || t.source === "auto_bonus" || t.refType === "wage" || t.refType === "bonus") return false;
       if (!state.finIncludeAuto && t.source && t.source !== "manual") return false;
       if (state.finSite && t.siteId !== state.finSite) return false;
       if (state.finMonth && String(t.date || "").slice(0, 7) !== state.finMonth) return false;
@@ -1231,6 +1232,7 @@
       auto_wage: "ดึงจากเช็กชื่อ",
       auto_advance: "ดึงจากเบิกรายคน",
       auto_bonus: "ดึงจากเงินเพิ่มพิเศษ",
+      auto_payroll: "ดึงจากจ่ายค่าแรง",
       auto_milestone: "ดึงจากงวดงานเหมา",
       auto_variation: "ดึงจากงานเพิ่ม/ลด"
     })[source] || source || "บันทึกเอง";
@@ -1295,7 +1297,7 @@
         '<select class="control" id="finMonth"><option value="">ช่วงเดือนทั้งหมด</option>' +
           monthOptions().map(function (m) { return '<option value="' + m + '"' + (m === state.finMonth ? " selected" : "") + ">" + m + "</option>"; }).join("") +
         "</select>" +
-        '<label class="toggle"><input id="finIncludeAuto" type="checkbox"' + (state.finIncludeAuto ? " checked" : "") + "> รวมรายการที่ดึงอัตโนมัติ (ค่าแรง/เบิก/งวดงาน)</label>" +
+        '<label class="toggle"><input id="finIncludeAuto" type="checkbox"' + (state.finIncludeAuto ? " checked" : "") + "> รวมรายการที่ดึงอัตโนมัติ (จ่ายค่าแรง/เบิก/งวดงาน)</label>" +
         '<button class="btn sm" id="resetFinFilter" type="button">รีเซ็ตตัวกรอง</button>' +
         '<button class="btn sm" id="exportFinanceCsv2" type="button">ส่งออก CSV</button>' +
       "</div></section>" +
@@ -1305,7 +1307,7 @@
         kpiCard("คงเหลือสุทธิ (กำไรเงินสด)", baht(income - expense), "รายรับจริง − รายจ่ายจริง", "navy", "฿") +
         kpiCard("รายการรอดำเนินการ (รอรับ / รอจ่าย)", pending.length + " · " + baht(pendingSum), "ยังไม่ตัดยอดเงินสด", "rose", "!") +
       "</section>" +
-      '<section class="card"><p class="note">ค่าแรงรายวัน OT เงินเพิ่ม และเงินเบิก ถูกดึงอัตโนมัติจากเช็กชื่อ เงินเพิ่มพิเศษ และเบิกรายคน การจ่ายค่าแรงในหน้าค่าแรงคนงานเป็นการปิดยอดคนงาน จึงไม่สร้างรายจ่ายซ้ำในหน้านี้</p></section>' +
+      '<section class="card"><p class="note">รายจ่ายค่าแรงนับเฉพาะเงินที่จ่ายออกจริง คือเงินเบิกรายคน และยอดจ่ายค่าแรงสุทธิหลังหักเบิก ค่าแรงจากเช็กชื่อและเงินเพิ่มพิเศษยังไม่ถูกนับจนกว่าจะกดจ่ายค่าแรง</p></section>' +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>รายรับ vs รายจ่าย รายเดือน</h2></div><div class="chart-box"><canvas id="finMonthBars"></canvas></div></article>' +
         '<article class="card"><div class="card-head"><h2>สัดส่วนรายจ่ายตามหมวด</h2></div><div class="chart-box"><canvas id="finExpenseDonut"></canvas></div></article>' +
@@ -1346,7 +1348,7 @@
       "</div>" +
       '<div class="subtotal-bar"><span>รายรับ <b class="amount-in num">' + baht(inn) + "</b></span><span>รายจ่าย <b class='amount-out num'>" + baht(out) +
         "</b></span><span>สุทธิ <b class='num'>" + baht(inn - out) + "</b></span></div>" +
-      '<p class="note finance-edit-note">รายการที่บันทึกเองแก้ไขและลบได้ ส่วนรายการที่ดึงอัตโนมัติให้แก้ที่งานต้นทาง เช่น เช็กชื่อ เบิกรายคน หรืองวดงาน</p>' +
+      '<p class="note finance-edit-note">รายการที่บันทึกเองแก้ไขและลบได้ ส่วนรายการที่ดึงอัตโนมัติให้แก้ที่งานต้นทาง เช่น จ่ายค่าแรง เบิกรายคน หรืองวดงาน</p>' +
       '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>วันที่</th><th>ไซต์งาน</th><th>รายการ / คู่ค้า</th><th>หมวดหมู่</th><th>ที่มา</th><th>บัญชี</th><th>สลิป</th><th>สถานะ</th><th>จำนวนเงิน</th><th></th></tr></thead><tbody>' +
         (rows.length ? rows.map(function (t) {
           const site = siteById(t.siteId);
@@ -1779,7 +1781,7 @@
         "</div>" +
         '<div class="ot-toggles">' +
           '<label class="toggle"><input id="otAllowOverride" type="checkbox"' + (settings.allowWorkerOverride ? " checked" : "") + "> อนุญาตให้กำหนดเรท OT เฉพาะคน</label>" +
-          '<label class="toggle"><input id="otAutoFinance" type="checkbox"' + (settings.autoSyncFinance ? " checked" : "") + "> ส่งยอดค่าแรง + OT + เงินเพิ่มเข้ารายรับ–รายจ่ายอัตโนมัติ</label>" +
+          '<label class="toggle"><input id="otAutoFinance" type="checkbox"' + (settings.autoSyncFinance ? " checked" : "") + "> ส่งยอดจ่ายค่าแรงเข้ารายรับ–รายจ่ายอัตโนมัติ</label>" +
         "</div>" +
         '<div class="ot-preview" id="otPreview">' + previewRates.map(function (rate) {
           const hourly = MockData.otHourlyRate(rate, { otRule: "global" }, settings);

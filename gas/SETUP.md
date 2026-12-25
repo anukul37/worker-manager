@@ -33,7 +33,7 @@
 
 ถ้ารหัสคนงานซ้ำ เช่น มี `W-001` หลายแถว ให้เลือกฟังก์ชัน `repairDuplicateWorkerIds` แล้วกด Run หนึ่งครั้ง ระบบจะไล่รหัสใหม่ให้แถวที่ซ้ำ และบันทึกรายละเอียดไว้ในบันทึกของ Apps Script
 
-หลังอัปเดต `Code.gs` ให้รัน `setupDatabase` อีกครั้งเพื่อสร้างแท็บรายรับ–รายจ่าย แท็บ `DailyPlans` แท็บ `Bonuses` แท็บ `PayrollPayouts` และคอลัมน์ `otRule` ใน `Workers` โดยไม่ลบข้อมูลเดิม ค่าเรท OT กลางเก็บในชีต `Meta` ที่คีย์ `otSettings` ประเภทงานที่เพิ่มเองเก็บที่คีย์ `workTypes` แล้ว Deploy เป็น **New version** ของ Web App คำสั่งใหม่คือ `saveOtSettings` `saveWorkerRatesBatch` `saveBonusesBatch` `deleteBonus` `saveWorkType` `savePayrollPayout` และ `voidPayrollPayout`
+หลังอัปเดต `Code.gs` ให้รัน `setupDatabase` อีกครั้งเพื่อสร้างแท็บรายรับ–รายจ่าย แท็บ `DailyPlans` แท็บ `Bonuses` แท็บ `PayrollPayouts` และคอลัมน์ `otRule` ใน `Workers` โดยไม่ลบข้อมูลเดิม ค่าเรท OT กลางเก็บในชีต `Meta` ที่คีย์ `otSettings` ประเภทงานที่เพิ่มเองเก็บที่คีย์ `workTypes` แล้ว Deploy เป็น **New version** ของ Web App คำสั่งใหม่คือ `saveOtSettings` `saveWorkerRatesBatch` `saveBonusesBatch` `deleteBonus` `saveWorkType` `savePayrollPayout` และ `voidPayrollPayout` ชุดนี้บันทึกรายจ่ายค่าแรงจากเงินเบิกรายคนและยอดจ่ายค่าแรงสุทธิ โดยไม่ดึงค่าแรงจากเช็กชื่อหรือเงินเพิ่มพิเศษซ้ำ
 
 ชุดนี้ทำให้คำสั่งบันทึกคืนค่าแบบ delta แทนการอ่านชีตทั้ง 15 แท็บทุกครั้ง หน้าเว็บยังรองรับทั้งคำตอบแบบเดิมที่มี `data` และคำตอบใหม่ที่มี `patch`
 

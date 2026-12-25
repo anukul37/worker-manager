@@ -166,6 +166,7 @@ function setupDatabase() {
   seedFinanceDefaults_();
   ensurePayrollSchema_();
   ensureWorkTypesMeta_();
+  if (sheetExists_("Transactions")) syncAutoTransactions_();
   var folders = ensurePhotoFolders_();
   PropertiesService.getScriptProperties().setProperty("PHOTO_FOLDER_ID", folders.root.getId());
   setMeta_("setupAt", new Date().toISOString());
@@ -189,10 +190,12 @@ function seedFinanceDefaults_() {
       ["CAT-EX-05", "ค่าเครื่องจักร / ขนส่ง", "expense", false, true, 5, now],
       ["CAT-EX-06", "ค่าดำเนินการหน้างาน", "expense", false, true, 6, now],
       ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, true, 7, now],
-      ["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, true, 8, now]
+      ["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, true, 8, now],
+      ["CAT-EX-09", "จ่ายค่าแรง", "expense", true, true, 9, now]
     ]);
   } else {
     ensureBonusCategory_();
+    ensurePayrollCategory_();
   }
   if (!readSheetSafe_("Accounts").length) {
     appendRows_("Accounts", [
@@ -422,7 +425,15 @@ function handleRequest_(req) {
     ensurePayrollSchema_();
     ensureWorkTypesMeta_();
     if (action === "getAllData") {
-      var all = getAllData_();
+      var readLock = LockService.getScriptLock();
+      readLock.waitLock(30000);
+      var all;
+      try {
+        if (financeCashflowNeedsSync_()) syncAutoTransactions_();
+        all = getAllData_();
+      } finally {
+        readLock.releaseLock();
+      }
       endRequest_();
       return json_({ ok: true, data: all });
     }
@@ -953,7 +964,7 @@ function saveAttendanceBatch_(req) {
     if (_ctx) _ctx.includeConfirmations = true;
   }
   savedIds.forEach(function (id) { touch_("attendance", id); });
-  if (getOtSettings_().autoSyncFinance) syncWageTransactionsForDate_(date);
+  syncWageTransactionsForDate_(date);
   return { saved: (req.records || []).length };
 }
 
@@ -1470,6 +1481,7 @@ function ensurePayrollSchema_() {
     setMeta_("otSettings", JSON.stringify(DEFAULT_OT_SETTINGS));
   }
   ensureBonusCategory_();
+  ensurePayrollCategory_();
 }
 
 function ensureBonusCategory_() {
@@ -1479,6 +1491,15 @@ function ensureBonusCategory_() {
   if (exists) return;
   appendRows_("Categories", [["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, true, 8, new Date().toISOString()]]);
   touch_("categories", "CAT-EX-08");
+}
+
+function ensurePayrollCategory_() {
+  if (!sheetExists_("Categories")) return;
+  var rows = readSheetSafe_("Categories");
+  var exists = rows.some(function (c) { return String(c.name) === "จ่ายค่าแรง" && String(c.type) === "expense"; });
+  if (exists) return;
+  appendRows_("Categories", [["CAT-EX-09", "จ่ายค่าแรง", "expense", true, true, 9, new Date().toISOString()]]);
+  touch_("categories", "CAT-EX-09");
 }
 
 function bonusCategoryLabel_(id) {
@@ -1493,32 +1514,7 @@ function bonusCategoryLabel_(id) {
 
 function upsertBonusTransaction_(bonusId) {
   if (!sheetExists_("Transactions")) return;
-  if (!getOtSettings_().autoSyncFinance) return;
-  var bonus = null;
-  readSheetSafe_("Bonuses").forEach(function (row) {
-    if (String(row.id) === String(bonusId)) bonus = row;
-  });
-  if (!bonus) {
-    upsertAutoTransaction_({ refType: "bonus", refId: bonusId, remove: true });
-    return;
-  }
-  var maps = loadFinanceMaps_();
-  var worker = maps.workers[String(bonus.workerId)] || null;
-  upsertAutoTransaction_({
-    date: dateOnly_(bonus.date) || today_(),
-    siteId: bonus.siteId || "",
-    type: "expense",
-    category: "เงินเพิ่มพิเศษ",
-    title: "เงินเพิ่ม " + (worker ? worker.name : bonus.workerId) + " · " + bonusCategoryLabel_(bonus.category),
-    counterparty: worker ? worker.name : "",
-    amount: num_(bonus.amount),
-    status: "settled",
-    source: "auto_bonus",
-    refType: "bonus",
-    refId: bonus.id,
-    accountId: "ACC-02",
-    note: bonus.reason || ""
-  });
+  upsertAutoTransaction_({ refType: "bonus", refId: bonusId, remove: true });
 }
 
 function recomputeAttendanceWages_(workerIds) {
@@ -1556,9 +1552,7 @@ function recomputeAttendanceWages_(workerIds) {
     invalidateSheet_("Attendance");
     if (_ctx) _ctx.financeMaps = null;
   }
-  if (settings.autoSyncFinance) {
-    Object.keys(dates).forEach(function (date) { syncWageTransactionsForDate_(date); });
-  }
+  Object.keys(dates).forEach(function (date) { syncWageTransactionsForDate_(date); });
 }
 
 function saveOtSettings_(req) {
@@ -1899,6 +1893,7 @@ function savePayrollPayout_(req) {
   if (!paidAt) throw new Error("กรุณาเลือกวันที่จ่าย");
   var existingId = String(req.id || "").trim();
   if (existingId && findRowIndexById_("PayrollPayouts", existingId) >= 0) {
+    upsertPayrollPayoutTransactions_(existingId);
     return { id: existingId, duplicate: true };
   }
   var workerIds = req.workerIds || [];
@@ -1967,6 +1962,7 @@ function savePayrollPayout_(req) {
   };
   appendRows_("PayrollPayouts", [payrollPayoutToRow_(payout)]);
   touch_("payrollPayouts", payout.id);
+  upsertPayrollPayoutTransactions_(payout.id);
   return { id: payout.id, payout: mapPayrollPayout_(payrollPayoutToRowObject_(payout)) };
 }
 
@@ -2024,6 +2020,7 @@ function voidPayrollPayout_(req) {
     payout.status = "voided";
     payout.updatedAt = now;
     payout.voidedAt = now;
+    upsertPayrollPayoutTransactions_(payout.id);
     return { id: payout.id, payout: payout };
   }
   throw new Error("ไม่พบรายการจ่ายค่าแรง");
@@ -2113,10 +2110,174 @@ function loadFinanceMaps_() {
   return maps;
 }
 
+function isLaborAccrualTx_(tx) {
+  if (!tx) return false;
+  return tx.source === "auto_wage" || tx.source === "auto_bonus" || tx.refType === "wage" || tx.refType === "bonus";
+}
+
+function purgeLaborAccrualTransactions_() {
+  if (!sheetExists_("Transactions")) return;
+  var txRows = (_ctx && _ctx.txState ? _ctx.txState.rows : readSheetSafe_("Transactions")).slice();
+  txRows.forEach(function (tx) {
+    if (!isLaborAccrualTx_(tx)) return;
+    upsertAutoTransaction_({ refType: tx.refType || (tx.source === "auto_bonus" ? "bonus" : "wage"), refId: tx.refId, remove: true });
+  });
+}
+
+function payrollFinanceRefId_(payoutId, siteId) {
+  return String(payoutId) + ":" + (siteId || "_");
+}
+
+function payrollItemSiteId_(maps, item) {
+  var worker = maps.workers[String(item && item.workerId)] || null;
+  var teamId = (worker && worker.teamId) || (item && item.teamId) || "";
+  var team = teamId ? (maps.teams[String(teamId)] || null) : null;
+  return team ? (team.siteId || "") : "";
+}
+
+function payrollPayoutFinanceSpecs_(payout) {
+  var maps = loadFinanceMaps_();
+  var groups = {};
+  payrollPayoutItems_(payout).forEach(function (item) {
+    var siteId = payrollItemSiteId_(maps, item);
+    var key = siteId || "_";
+    if (!groups[key]) groups[key] = { siteId: siteId, amount: 0, names: [], teams: [] };
+    groups[key].amount += num_(item.net);
+    var worker = maps.workers[String(item.workerId)] || null;
+    var name = item.workerName || (worker ? worker.name : item.workerId);
+    if (name && groups[key].names.indexOf(name) < 0) groups[key].names.push(name);
+    var teamId = (worker && worker.teamId) || item.teamId || "";
+    var team = teamId ? (maps.teams[String(teamId)] || null) : null;
+    if (team && team.name && groups[key].teams.indexOf(team.name) < 0) groups[key].teams.push(team.name);
+  });
+  var keys = Object.keys(groups);
+  if (!keys.length && num_(payout.totalAmount) > 0) {
+    keys.push("_");
+    groups._ = { siteId: "", amount: num_(payout.totalAmount), names: [], teams: [] };
+  }
+  return keys.map(function (key) {
+    var group = groups[key];
+    var names = group.names;
+    var title = names.length === 1
+      ? "จ่ายค่าแรง " + names[0]
+      : ("จ่ายค่าแรง " + (names.length || num_(payout.workerCount) || 0) + " คน");
+    var noteParts = [];
+    if (payout.periodStart && payout.periodEnd) noteParts.push("รอบ " + payout.periodStart + " ถึง " + payout.periodEnd);
+    if (group.teams.length) noteParts.push(group.teams.join(", "));
+    if (payout.note) noteParts.push(payout.note);
+    return {
+      date: dateOnly_(payout.paidAt) || today_(),
+      siteId: group.siteId || "",
+      type: "expense",
+      category: "จ่ายค่าแรง",
+      title: title,
+      counterparty: names.join(", "),
+      amount: group.amount,
+      status: "settled",
+      source: "auto_payroll",
+      refType: "payroll",
+      refId: payrollFinanceRefId_(payout.id, group.siteId),
+      accountId: payout.accountId || "ACC-02",
+      slipUrl: payout.slipUrl || "",
+      slipId: payout.slipId || "",
+      note: noteParts.join(" · ")
+    };
+  }).filter(function (spec) { return spec.amount > 0; });
+}
+
+function removePayrollFinanceRows_(payoutId) {
+  if (!sheetExists_("Transactions")) return;
+  var txRows = (_ctx && _ctx.txState ? _ctx.txState.rows : readSheetSafe_("Transactions")).slice();
+  txRows.forEach(function (tx) {
+    if (tx.refType !== "payroll" && tx.source !== "auto_payroll") return;
+    var refId = String(tx.refId || "");
+    if (refId === String(payoutId) || refId.indexOf(String(payoutId) + ":") === 0) {
+      upsertAutoTransaction_({ refType: tx.refType || "payroll", refId: tx.refId, remove: true });
+    }
+  });
+}
+
+function upsertPayrollPayoutTransactions_(payoutId) {
+  if (!sheetExists_("Transactions")) return;
+  ensurePayrollCategory_();
+  var payout = null;
+  readSheetSafe_("PayrollPayouts").forEach(function (row) {
+    if (String(row.id) === String(payoutId)) payout = mapPayrollPayout_(row);
+  });
+  if (!payout || payout.status === "voided" || !getOtSettings_().autoSyncFinance) {
+    removePayrollFinanceRows_(payoutId);
+    return;
+  }
+  var keep = {};
+  payrollPayoutFinanceSpecs_(payout).forEach(function (spec) {
+    keep[spec.refId] = true;
+    upsertAutoTransaction_(spec);
+  });
+  var txRows = (_ctx && _ctx.txState ? _ctx.txState.rows : readSheetSafe_("Transactions")).slice();
+  txRows.forEach(function (tx) {
+    if (tx.refType !== "payroll") return;
+    var refId = String(tx.refId || "");
+    var belongs = refId === String(payout.id) || refId.indexOf(String(payout.id) + ":") === 0;
+    if (belongs && !keep[refId]) upsertAutoTransaction_({ refType: "payroll", refId: tx.refId, remove: true });
+  });
+}
+
+function syncPayrollPayoutTransactions_() {
+  var keep = {};
+  readSheetSafe_("PayrollPayouts").forEach(function (row) {
+    var payout = mapPayrollPayout_(row);
+    upsertPayrollPayoutTransactions_(payout.id);
+    if (payout.status !== "voided" && getOtSettings_().autoSyncFinance) {
+      payrollPayoutFinanceSpecs_(payout).forEach(function (spec) { keep[spec.refId] = true; });
+    }
+  });
+  var txRows = (_ctx && _ctx.txState ? _ctx.txState.rows : readSheetSafe_("Transactions")).slice();
+  txRows.forEach(function (tx) {
+    if (tx.refType !== "payroll" && tx.source !== "auto_payroll") return;
+    if (!keep[tx.refId]) upsertAutoTransaction_({ refType: tx.refType || "payroll", refId: tx.refId, remove: true });
+  });
+}
+
+function financeCashflowNeedsSync_() {
+  if (!sheetExists_("Transactions")) return false;
+  var leftover = readSheetSafe_("Transactions").some(function (tx) { return isLaborAccrualTx_(tx); });
+  if (leftover) return true;
+  if (!getOtSettings_().autoSyncFinance) {
+    return readSheetSafe_("Transactions").some(function (tx) { return tx.refType === "payroll" || tx.source === "auto_payroll"; });
+  }
+  var payoutTx = {};
+  readSheetSafe_("Transactions").forEach(function (tx) {
+    if (tx.refType === "payroll" || tx.source === "auto_payroll") payoutTx[String(tx.refId)] = true;
+  });
+  var missing = false;
+  readSheetSafe_("PayrollPayouts").forEach(function (row) {
+    if (missing) return;
+    var payout = mapPayrollPayout_(row);
+    if (payout.status === "voided") return;
+    var specs = payrollPayoutFinanceSpecs_(payout);
+    if (!specs.length && num_(payout.totalAmount) > 0) missing = true;
+    specs.forEach(function (spec) {
+      if (!payoutTx[spec.refId]) missing = true;
+    });
+  });
+  return missing;
+}
+
 function syncAutoTransactions_() {
   ensureFinanceSheets_();
   seedFinanceDefaults_();
-  if (!getOtSettings_().autoSyncFinance) return { ok: true, skipped: true };
+  purgeLaborAccrualTransactions_();
+  if (!getOtSettings_().autoSyncFinance) {
+    var txRows = (_ctx && _ctx.txState ? _ctx.txState.rows : readSheetSafe_("Transactions")).slice();
+    txRows.forEach(function (tx) {
+      if (tx.refType === "payroll" || tx.source === "auto_payroll") {
+        upsertAutoTransaction_({ refType: tx.refType || "payroll", refId: tx.refId, remove: true });
+      }
+    });
+    flushTransactions_();
+    touchReplace_("transactions");
+    return { ok: true, skipped: true };
+  }
   loadFinanceMaps_();
   var dates = {};
   readSheet_("Attendance").forEach(function (a) { dates[dateOnly_(a.date)] = true; });
@@ -2125,6 +2286,7 @@ function syncAutoTransactions_() {
   readSheet_("Milestones").forEach(function (ms) { upsertMilestoneTransaction_(ms.id); });
   readSheet_("Variations").forEach(function (vo) { upsertVariationTransaction_(vo.id); });
   readSheetSafe_("Bonuses").forEach(function (bonus) { upsertBonusTransaction_(bonus.id); });
+  syncPayrollPayoutTransactions_();
   flushTransactions_();
   touchReplace_("transactions");
   return { ok: true };
@@ -2132,41 +2294,10 @@ function syncAutoTransactions_() {
 
 function syncWageTransactionsForDate_(date) {
   if (!sheetExists_("Transactions")) return;
-  if (!getOtSettings_().autoSyncFinance) return;
-  var maps = loadFinanceMaps_();
-  var totals = {};
-  (maps.attendance || readSheet_("Attendance")).forEach(function (a) {
-    if (dateOnly_(a.date) !== date) return;
-    var key = date + ":" + a.teamId;
-    totals[key] = (totals[key] || 0) + num_(a.wage);
-  });
-  var seen = {};
-  Object.keys(totals).forEach(function (key) {
-    seen[key] = true;
-    var teamId = key.split(":")[1];
-    var team = maps.teams[teamId] || {};
-    if (!totals[key]) {
-      upsertAutoTransaction_({ refType: "wage", refId: key, remove: true });
-      return;
-    }
-    upsertAutoTransaction_({
-      date: date,
-      siteId: team.siteId || "",
-      type: "expense",
-      category: "ค่าแรงรายวัน / OT",
-      title: "ค่าแรงทีม " + (team.name || teamId) + " วันที่ " + date,
-      amount: totals[key],
-      status: "settled",
-      source: "auto_wage",
-      refType: "wage",
-      refId: key,
-      accountId: "ACC-02"
-    });
-  });
   var txRows = (_ctx && _ctx.txState ? _ctx.txState.rows : readSheetSafe_("Transactions")).slice();
   txRows.forEach(function (tx) {
-    if (tx.refType === "wage" && String(tx.refId).indexOf(date + ":") === 0 && !seen[tx.refId]) {
-      upsertAutoTransaction_({ refType: "wage", refId: tx.refId, remove: true });
+    if ((tx.refType === "wage" || tx.source === "auto_wage") && (!date || String(tx.refId).indexOf(date + ":") === 0 || String(tx.date) === String(date))) {
+      upsertAutoTransaction_({ refType: tx.refType || "wage", refId: tx.refId, remove: true });
     }
   });
 }
