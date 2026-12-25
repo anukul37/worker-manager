@@ -395,7 +395,9 @@
       cls = live ? "sync" : "demo";
     }
     pill.className = "pill " + cls;
-    pill.innerHTML = '<span class="dot"></span>' + label;
+    const short = live && state.syncing ? "ซิงค์..." : state.saving ? "บันทึก..." : live ? "เชื่อมต่อแล้ว" : "โหมดทดลอง";
+    pill.innerHTML = '<span class="dot"></span><span class="pill-label-full">' + label + '</span><span class="pill-label-short">' + short + "</span>";
+    pill.title = label;
   }
 
   function kpiCard(label, value, hint, tone, icon) {
@@ -562,18 +564,34 @@
       const a = attOf(state.attendanceDate, w.id) || { status: "", otHours: 0, wage: 0 };
       const y = attOf(yesterday(), w.id);
       const wage = a.status ? API.wageOf(w.dailyRate, a.status, a.otHours) : 0;
+      const otHours = Number(a.otHours || 0);
+      const yesterdayText = y ? statusLabel(y.status) + (y.otHours ? " · OT " + y.otHours + " ชม." : "") : "";
+      const yesterdayHtml = y
+        ? '<div class="yesterday has-note">เมื่อวาน: ' + yesterdayText + "</div>"
+        : '<div class="yesterday is-empty">เมื่อวาน: ยังไม่มีบันทึก</div>';
+      const rateLabel = w.dailyRate ? baht(w.dailyRate) : "งานเหมา";
       return '<article class="worker-row" data-worker="' + esc(w.id) + '">' +
-        '<div class="worker-meta"><strong>' + esc(w.name) + "</strong><small>" + esc(w.code) + " · " + esc(w.role) +
-        " · ค่าแรง " + baht(w.dailyRate) + '</small><div class="yesterday">เมื่อวาน: ' +
-        (y ? statusLabel(y.status) + (y.otHours ? " · OT " + y.otHours + " ชม." : "") : "ยังไม่มีบันทึก") + "</div></div>" +
-        '<div class="pills">' +
-          '<button class="att-btn present' + (a.status === "present" ? " on" : "") + '" data-att="present" type="button">มา</button>' +
-          '<button class="att-btn half' + (a.status === "half" ? " on" : "") + '" data-att="half" type="button">ครึ่งวัน</button>' +
-          '<button class="att-btn absent' + (a.status === "absent" ? " on" : "") + '" data-att="absent" type="button">ขาด</button>' +
+        '<div class="worker-meta"><strong>' + esc(w.name) + "</strong>" +
+        '<small class="worker-meta-full">' + esc(w.code) + " · " + esc(w.role) + " · ค่าแรง " + rateLabel + "</small>" +
+        '<small class="worker-meta-compact">' + esc(w.code) + " · " + rateLabel +
+          (w.role ? '<span class="worker-role-mobile"> · ' + esc(w.role) + "</span>" : "") +
+          (y ? ' · เมื่อวาน ' + statusLabel(y.status) : "") + "</small>" +
+        yesterdayHtml + "</div>" +
+        '<div class="worker-controls">' +
+        '<div class="pills att-pills">' +
+          '<button class="att-btn present' + (a.status === "present" ? " on" : "") + '" data-att="present" type="button"><span class="att-label-full">มา</span><span class="att-label-short">มา</span></button>' +
+          '<button class="att-btn half' + (a.status === "half" ? " on" : "") + '" data-att="half" type="button"><span class="att-label-full">ครึ่งวัน</span><span class="att-label-short">ครึ่ง</span></button>' +
+          '<button class="att-btn absent' + (a.status === "absent" ? " on" : "") + '" data-att="absent" type="button"><span class="att-label-full">ขาด</span><span class="att-label-short">ขาด</span></button>' +
         "</div>" +
-        '<div class="pills">' + [0, 1, 2, 3, 4].map(function (h) {
-          return '<button class="ot-btn' + (a.status && Number(a.otHours || 0) === h ? " on" : "") + '" data-ot="' + h + '" type="button">' + h + "</button>";
+        '<div class="pills ot-pills">' + [0, 1, 2, 3, 4].map(function (h) {
+          return '<button class="ot-btn' + (a.status && otHours === h ? " on" : "") + '" data-ot="' + h + '" type="button">' + h + "</button>";
         }).join("") + '<span class="note">ชม.</span></div>' +
+        '<label class="ot-mobile"><span class="sr-only">OT</span><select class="ot-select' + (a.status && otHours > 0 ? " on" : "") + '" data-ot-select aria-label="OT ของ ' + esc(w.name) + '">' +
+          [0, 1, 2, 3, 4].map(function (h) {
+            return '<option value="' + h + '"' + (otHours === h ? " selected" : "") + ">OT " + h + " ชม.</option>";
+          }).join("") +
+        "</select></label>" +
+        "</div>" +
         '<div class="wage-preview num">' + (w.dailyRate ? baht(wage) : "งานเหมา") + "</div>" +
       "</article>";
     }).join("");
@@ -1883,6 +1901,12 @@
       row.querySelectorAll("[data-ot]").forEach(function (btn) {
         btn.addEventListener("click", function () { saveAttendance(id, { otHours: Number(btn.getAttribute("data-ot")) }); });
       });
+      const otSelect = row.querySelector("[data-ot-select]");
+      if (otSelect) {
+        otSelect.addEventListener("change", function () {
+          saveAttendance(id, { otHours: Number(otSelect.value) });
+        });
+      }
     });
     $("saveTeamLog").addEventListener("click", function () {
       const btn = this;
