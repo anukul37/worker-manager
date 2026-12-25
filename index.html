@@ -99,6 +99,43 @@
     </div>
   </div>
 
+  <div class="modal-back" id="payrollPayModal">
+    <div class="modal wide payroll-pay-dialog" role="dialog" aria-labelledby="payrollPayTitle">
+      <div class="card-head">
+        <h3 id="payrollPayTitle">ยืนยันจ่ายค่าแรง</h3>
+        <button class="btn sm" id="closePayrollPayBtn" type="button">ปิด</button>
+      </div>
+      <div class="payroll-pay-body">
+        <p class="note" id="payrollPayRange">เลือกวันที่จ่าย บัญชี และตรวจรายชื่อก่อนบันทึก</p>
+        <div class="banner info" style="margin-top:10px">ค่าแรง OT และเงินเพิ่มถูกบันทึกเป็นรายจ่ายในหน้า รายรับ–รายจ่าย จากเช็กชื่อและเงินเพิ่มแล้ว ส่วนเงินเบิกถูกบันทึกตอนเบิกรายคน การกดจ่ายค่าแรงเป็นการปิดยอดคนงาน จึงไม่บวกยอดรายจ่ายซ้ำ</div>
+        <div class="form-grid" style="margin-top:12px">
+          <div class="field"><label for="payrollPaidAt">วันที่จ่าย</label><input id="payrollPaidAt" type="date"></div>
+          <div class="field"><label for="payrollAccount">บัญชี / ช่องทางจ่าย</label><select id="payrollAccount"></select></div>
+          <div class="field span-2"><label for="payrollNote">หมายเหตุ</label><input id="payrollNote" placeholder="เช่น จ่ายปิดงานก่อนถึงรอบบิล"></div>
+          <div class="field span-2"><label for="payrollSlip">สลิป (ถ้ามี)</label><input id="payrollSlip" type="file" accept="image/*"></div>
+        </div>
+        <div class="thumbs" id="payrollSlipPreview"></div>
+        <div class="payroll-pay-summary" id="payrollPaySummary"></div>
+        <div class="preview-lines" id="payrollPayPeople"></div>
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn" id="cancelPayrollPayBtn" type="button">ยกเลิก</button>
+        <button class="btn finance-new-btn" id="confirmPayrollPayBtn" type="button">ยืนยันจ่ายค่าแรง</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-back" id="payrollVoidModal">
+    <div class="modal" role="dialog" aria-labelledby="payrollVoidTitle">
+      <h3 id="payrollVoidTitle">ยืนยันยกเลิกการจ่ายค่าแรง</h3>
+      <p class="note" id="payrollVoidBody">ต้องการยกเลิกรายการนี้หรือไม่ ยอดรอจ่ายของคนงานจะกลับมา และรายการเบิกที่หักไปจะคืนสถานะเดิม</p>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn" id="cancelPayrollVoidBtn" type="button">ยกเลิก</button>
+        <button class="btn rose" id="confirmPayrollVoidBtn" type="button">ยืนยันยกเลิกการจ่าย</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-back" id="financeDeleteModal">
     <div class="modal" role="dialog" aria-labelledby="financeDeleteTitle">
       <h3 id="financeDeleteTitle">ยืนยันการลบรายการ</h3>

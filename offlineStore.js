@@ -41,6 +41,8 @@
     saveWorkerRatesBatch: "บันทึกอัตราค่าแรงรายคน",
     saveBonusesBatch: "เงินเพิ่มพิเศษ",
     deleteBonus: "ลบเงินเพิ่มพิเศษ",
+    savePayrollPayout: "จ่ายค่าแรงคนงาน",
+    voidPayrollPayout: "ยกเลิกการจ่ายค่าแรง",
     addSite: "เพิ่มงาน / ไซต์",
     saveWorkType: "เพิ่มประเภทงาน",
     addWorker: "เพิ่มคนงาน",
@@ -216,6 +218,11 @@
       return n ? "เงินเพิ่มพิเศษ " + n + " คน" : "เงินเพิ่มพิเศษ";
     }
     if (action === "addAdvance" && (payload.hasSlip || payload.slipPhoto)) return "เบิกเงินรายคน (มีสลิป)";
+    if (action === "savePayrollPayout") {
+      const n = (payload.workerIds || []).length;
+      const slip = payload.hasSlip || payload.slipPhoto ? " (มีสลิป)" : "";
+      return (n > 1 ? "จ่ายค่าแรง " + n + " คน" : "จ่ายค่าแรงคนงาน") + slip;
+    }
     if (action === "saveTransaction" && (payload.hasSlip || payload.slipPhoto)) return "บันทึกรายรับ–รายจ่าย (มีสลิป)";
     if (action === "updateTransaction" && (payload.hasSlip || payload.slipPhoto)) return "แก้ไขรายการเงิน (มีสลิป)";
     return ACTION_LABELS[action] || action;
@@ -292,6 +299,8 @@
     if (localResult.variation && serverResult.id) pair(localResult.variation.id, serverResult.id);
     if (localResult.category && serverResult.id) pair(localResult.category.id, serverResult.id);
     if (localResult.account && serverResult.id) pair(localResult.account.id, serverResult.id);
+    if (localResult.payout && serverResult.id) pair(localResult.payout.id, serverResult.id);
+    if (localResult.payout && serverResult.payout) pair(localResult.payout.id, serverResult.payout.id);
     const localWorkers = localResult.workers || [];
     const serverCodes = serverResult.workerIds || serverResult.codes || [];
     localWorkers.forEach(function (w, i) {
@@ -315,6 +324,7 @@
     if (result.variation) payload.id = result.variation.id;
     if (result.category) payload.id = result.category.id;
     if (result.account) payload.id = result.account.id;
+    if (result.payout) payload.id = result.payout.id;
     if (result.workType) payload.id = result.workType.id;
     if (result.worker) {
       payload.id = result.worker.id;
