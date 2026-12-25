@@ -9,6 +9,7 @@
     { id: "construction", label: "งานก่อสร้าง", sub: "ความคืบหน้ารายเฟส งบค่าแรง และรูปหน้างาน", icon: "build" },
     { id: "contracts", label: "งานเหมา", sub: "ทะเบียนสัญญา งวดงาน ประกันผลงาน และ VO", icon: "file" },
     { id: "advances", label: "งานเบิกรายคน", sub: "เบิกเงินรายคน ตรวจวงเงิน และคิวอนุมัติ", icon: "cash" },
+    { id: "finance", label: "รายรับ–รายจ่าย", sub: "เงินเข้า เงินออก หมวดหมู่ และกระแสเงินสดรายไซต์", icon: "ledger" },
     { id: "setup", label: "เพิ่มงาน / คนงาน", sub: "เพิ่มไซต์ คนงาน นำเข้าจำนวนมาก และทะเบียน", icon: "users" }
   ];
 
@@ -18,8 +19,11 @@
     build: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16M6 20V9l6-4 6 4v11M10 20v-5h4v5"/></svg>',
     file: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
     cash: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>',
+    ledger: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5h16v14H4z"/><path d="M8 9h8M8 13h5M8 17h8"/></svg>',
     users: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.4"/><path d="M16 19a4.5 4.5 0 0 1 4.5-4"/></svg>'
   };
+
+  const DEFAULT_PHASES = ["งานดิน/ฐานราก", "โครงสร้าง ค.ส.ล.", "ก่ออิฐ/ฉาบปูน", "กระเบื้อง/สถาปัตย์", "ระบบไฟ/ประปา"];
 
   const state = {
     data: null,
@@ -31,6 +35,8 @@
     attendanceSearch: "",
     hideNormal: false,
     siteId: "",
+    progPhaseName: "",
+    newPhaseName: "",
     contractSiteId: "",
     contractId: "",
     advanceFilter: "all",
@@ -46,6 +52,19 @@
     dirType: "",
     bulkText: "",
     bulkTeamId: "",
+    financeTab: "overview",
+    finSite: "",
+    finMonth: "",
+    finIncludeAuto: true,
+    finType: "all",
+    finCategory: "",
+    finQuery: "",
+    finFormType: "expense",
+    finFormStatus: "settled",
+    finSlip: "",
+    catName: "",
+    catType: "expense",
+    quickCatName: "",
     charts: []
   };
 
@@ -67,12 +86,75 @@
   function today() { return API.todayIso(); }
   function yesterday() { return MockData.addDays(today(), -1); }
 
-  function toast(message, isErr) {
+  function toast(message, isErr, persist) {
+    const stack = $("toastStack");
+    if (!stack) {
+      window.alert(message);
+      return;
+    }
     const el = document.createElement("div");
-    el.className = "toast" + (isErr ? " err" : "");
+    el.className = "toast " + (isErr ? "err" : "ok");
+    el.setAttribute("role", "status");
     el.textContent = message;
-    $("toastStack").appendChild(el);
-    setTimeout(function () { el.remove(); }, 2800);
+    if (isErr || persist) {
+      const close = document.createElement("button");
+      close.className = "toast-close";
+      close.type = "button";
+      close.textContent = "ปิด";
+      close.addEventListener("click", function () { el.remove(); });
+      el.appendChild(close);
+    }
+    stack.appendChild(el);
+    if (!isErr) setTimeout(function () { el.remove(); }, persist ? 4500 : 3200);
+  }
+
+  function flashSaved(button, row) {
+    if (button) {
+      button.classList.remove("is-saving");
+      button.classList.add("is-saved");
+      button.disabled = true;
+      button.textContent = "✓ บันทึกแล้ว";
+    }
+    if (row) row.classList.add("row-saved");
+    setTimeout(function () {
+      if (button) {
+        button.classList.remove("is-saved");
+        button.disabled = false;
+      }
+      if (row) row.classList.remove("row-saved");
+    }, 1800);
+  }
+
+  async function runSave(button, work, successText, after) {
+    const btn = typeof button === "string" ? $(button) : button;
+    const original = btn ? btn.textContent : "";
+    const btnId = btn && btn.id;
+    const row = btn ? (btn.closest("tr") || btn.closest(".card") || btn.closest(".advance-card")) : null;
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add("is-saving");
+      btn.textContent = "กำลังบันทึก...";
+    }
+    try {
+      const result = await work();
+      toast(successText || "บันทึกสำเร็จ ✓");
+      if (typeof after === "function") after(result);
+      else if (result && result.data) {
+        state.data = result.data;
+        render();
+      }
+      const liveBtn = (btnId && $(btnId)) || (btn && document.body.contains(btn) ? btn : null);
+      if (liveBtn) flashSaved(liveBtn, liveBtn.closest("tr") || row);
+      return result;
+    } catch (err) {
+      toast("บันทึกไม่สำเร็จ: " + (err && err.message ? err.message : String(err)), true, true);
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove("is-saving");
+        btn.textContent = original;
+      }
+      throw err;
+    }
   }
 
   function workTypeLabel(type) {
@@ -122,6 +204,17 @@
     return (state.data.attendance || []).find(function (a) {
       return a.date === date && a.workerId === workerId;
     });
+  }
+  function sitePhases(site) {
+    if (!site) return [];
+    if (site.phases && site.phases.length) return site.phases;
+    if (site.type === "construction") {
+      return DEFAULT_PHASES.map(function (name) { return { name: name, progress: 0, custom: false }; });
+    }
+    return [];
+  }
+  function isCustomPhase(phase) {
+    return Boolean(phase && (phase.custom || DEFAULT_PHASES.indexOf(phase.name) < 0));
   }
 
   function weekRange() {
@@ -201,7 +294,7 @@
     }).join("");
     $("sideNav").innerHTML = html;
     $("bottomNav").innerHTML = NAV.map(function (item) {
-      const short = { overview: "ภาพรวม", attendance: "เช็กชื่อ", construction: "ก่อสร้าง", contracts: "งานเหมา", advances: "เบิกเงิน", setup: "จัดการ" }[item.id];
+      const short = { overview: "ภาพรวม", attendance: "เช็กชื่อ", construction: "ก่อสร้าง", contracts: "งานเหมา", advances: "เบิกเงิน", finance: "การเงิน", setup: "จัดการ" }[item.id];
       return '<button type="button" data-view="' + item.id + '" class="' + (state.view === item.id ? "active" : "") + '">' +
         ICONS[item.icon] + "<span>" + short + "</span></button>";
     }).join("");
@@ -268,6 +361,7 @@
         '<button class="btn" data-go="setup" data-focus="workerForm" type="button">+ เพิ่มคนงาน</button>' +
         '<button class="btn amber" data-go="attendance" type="button">เช็กชื่อประจำวัน</button>' +
         '<button class="btn" data-go="advances" type="button">บันทึกเบิกเงิน</button>' +
+        '<button class="btn" data-go="finance" type="button">รายรับ–รายจ่าย</button>' +
       "</div></section>" +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>สถานะทีมวันนี้</h2><span class="note">' + esc(today()) + "</span></div>" +
@@ -428,12 +522,22 @@
     );
   }
 
+  function phaseAddHtml(siteId) {
+    return '<div class="phase-add"><input id="newPhaseName" placeholder="เช่น งานกำแพงกันดิน" value="' + esc(state.newPhaseName) + '">' +
+      '<button class="btn sm amber" id="addPhaseBtn" data-site="' + esc(siteId) + '" type="button">+ เพิ่มเฟสงานใหม่</button></div>';
+  }
+
   function constructionHtml() {
     const sites = state.data.sites.filter(function (s) { return s.type === "construction"; });
     if (!state.siteId && sites[0]) state.siteId = sites[0].id;
     const site = siteById(state.siteId) || sites[0];
     if (!site) return '<div class="card empty">ยังไม่มีไซต์ก่อสร้าง กดเพิ่มงานใหม่ได้ที่เมนูเพิ่มงาน / คนงาน</div>';
     const teams = state.data.teams.filter(function (t) { return t.siteId === site.id; });
+    const phases = sitePhases(site);
+    if (!state.progPhaseName || !phases.some(function (p) { return p.name === state.progPhaseName; })) {
+      state.progPhaseName = phases[0] ? phases[0].name : "";
+    }
+    const selectedPhase = phases.find(function (p) { return p.name === state.progPhaseName; }) || phases[0] || { progress: 0 };
     const spent = state.data.attendance
       .filter(function (a) { return teams.some(function (t) { return t.id === a.teamId; }); })
       .reduce(function (s, a) { return s + (Number(a.wage) || 0); }, 0);
@@ -446,9 +550,12 @@
           esc(s.name) + "</strong><small>" + esc(s.location) + " · " + (s.progress || 0) + "%</small></button>";
       }).join("") + "</section>" +
       '<section class="grid two-col"><article class="card"><div class="card-head"><h2>ความคืบหน้ารายเฟส</h2><span class="status active">' + (site.progress || 0) + "%</span></div>" +
-        (site.phases || []).map(function (p) {
-          return '<div class="phase"><span>' + esc(p.name) + '</span><div class="progress' + (p.progress >= 100 ? " ok" : "") + '"><span style="width:' + p.progress + '%"></span></div><span class="num">' + p.progress + "%</span></div>";
+        phases.map(function (p) {
+          return '<div class="phase"><span>' + esc(p.name) + '</span><div class="progress' + (p.progress >= 100 ? " ok" : "") + '"><span style="width:' + p.progress + '%"></span></div><span class="num">' + p.progress + "%</span>" +
+            (isCustomPhase(p) ? '<button class="btn sm ghost" data-del-phase="' + esc(p.name) + '" type="button">ลบ</button>' : "<span></span>") +
+            "</div>";
         }).join("") +
+        phaseAddHtml(site.id) +
       '</article><article class="card"><div class="card-head"><h2>งบค่าแรงเทียบใช้จริง</h2></div>' +
         '<div class="table-wrap"><table><thead><tr><th>รายการ</th><th>จำนวน</th></tr></thead><tbody>' +
         "<tr><td>งบค่าแรง</td><td class='num'>" + baht(site.budget) + "</td></tr>" +
@@ -459,9 +566,11 @@
         "</tbody></table></div></article></section>" +
       '<section class="card"><div class="card-head"><h2>อัปเดตความคืบหน้ารายทีม</h2></div><div class="form-grid">' +
         '<div class="field"><label>ทีม</label><select id="progTeam">' + teams.map(function (t) { return '<option value="' + t.id + '">' + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
-        '<div class="field"><label>เฟสงาน</label><select id="progPhase">' + (site.phases || []).map(function (p) { return '<option value="' + esc(p.name) + '" data-progress="' + p.progress + '">' + esc(p.name) + "</option>"; }).join("") + "</select></div>" +
+        '<div class="field"><label>เฟสงาน</label><select id="progPhase">' + phases.map(function (p) { return '<option value="' + esc(p.name) + '" data-progress="' + p.progress + '"' + (p.name === state.progPhaseName ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select>" +
+          phaseAddHtml(site.id).replace('id="newPhaseName"', 'id="newPhaseNameInline"').replace('id="addPhaseBtn"', 'id="addPhaseBtnInline"') +
+        "</div>" +
         '<div class="field"><label>ความคืบหน้าไซต์ (%)</label><input id="progPercent" type="range" min="0" max="100" value="' + (site.progress || 0) + '"><div class="num" id="progPercentLabel">' + (site.progress || 0) + "%</div></div>" +
-        '<div class="field"><label>ความคืบหน้าเฟส (%)</label><input id="progPhasePercent" type="number" min="0" max="100" value="' + (((site.phases || [])[0] || {}).progress || 0) + '"></div>' +
+        '<div class="field"><label>ความคืบหน้าเฟส (%)</label><input id="progPhasePercent" type="number" min="0" max="100" value="' + (selectedPhase.progress || 0) + '"></div>' +
         '<div class="field span-2"><label>สรุปงาน</label><textarea id="progNote" placeholder="สรุปสิ่งที่ทำวันนี้"></textarea></div>' +
         '<div class="field span-2"><label>รูปหน้างาน</label><input id="progPhotos" type="file" accept="image/*" multiple></div>' +
       '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveProgress" type="button">บันทึกความคืบหน้า</button></div></section>' +
@@ -619,6 +728,292 @@
     );
   }
 
+  function financeRows() {
+    return (state.data.transactions || []).filter(function (t) {
+      if (!state.finIncludeAuto && t.source && t.source !== "manual") return false;
+      if (state.finSite && t.siteId !== state.finSite) return false;
+      if (state.finMonth && String(t.date || "").slice(0, 7) !== state.finMonth) return false;
+      return true;
+    });
+  }
+
+  function txStatusLabel(tx) {
+    if (tx.status === "pending") return tx.type === "income" ? "รอรับเงิน" : "รอจ่าย";
+    return tx.type === "income" ? "รับเงินแล้ว" : "จ่ายแล้ว";
+  }
+
+  function txSourceLabel(source) {
+    return ({
+      manual: "บันทึกเอง",
+      auto_wage: "ดึงจากเช็กชื่อ",
+      auto_advance: "ดึงจากเบิกรายคน",
+      auto_milestone: "ดึงจากงวดงานเหมา",
+      auto_variation: "ดึงจากงานเพิ่ม/ลด"
+    })[source] || source || "บันทึกเอง";
+  }
+
+  function categoryNameOptions(type, selected, includeHidden) {
+    return (state.data.categories || [])
+      .filter(function (c) { return (!type || c.type === type) && (includeHidden || c.active !== false); })
+      .map(function (c) {
+        return '<option value="' + esc(c.name) + '"' + (c.name === selected ? " selected" : "") + ">" + esc(c.name) + "</option>";
+      }).join("");
+  }
+
+  function monthOptions() {
+    const months = {};
+    (state.data.transactions || []).forEach(function (t) {
+      if (t.date) months[String(t.date).slice(0, 7)] = true;
+    });
+    return Object.keys(months).sort().reverse();
+  }
+
+  function financeToolbar() {
+    return '<section class="card"><div class="subtabs">' +
+      [["overview", "ภาพรวม"], ["ledger", "รายการทั้งหมด"], ["new", "+ บันทึกใหม่"], ["categories", "หมวดหมู่"]].map(function (t) {
+        return '<button class="btn sm' + (state.financeTab === t[0] ? " on" : "") + '" data-fin-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
+      }).join("") +
+      '<button class="btn sm" id="exportFinanceCsv" type="button">ส่งออก CSV</button>' +
+      '<button class="btn sm" id="syncAutoTx" type="button">ดึงยอดซ้ำจากงานเดิม</button>' +
+      "</div></section>";
+  }
+
+  function financeOverviewHtml() {
+    const rows = financeRows();
+    const income = rows.filter(function (t) { return t.type === "income" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+    const expense = rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+    const pending = rows.filter(function (t) { return t.status === "pending"; });
+    const pendingSum = pending.reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+    const accounts = state.data.accounts || [];
+    const accountRows = accounts.map(function (acc) {
+      const inn = rows.filter(function (t) { return t.accountId === acc.id && t.type === "income" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+      const out = rows.filter(function (t) { return t.accountId === acc.id && t.type === "expense" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+      return "<tr><td>" + esc(acc.name) + "</td><td class='num amount-in'>" + baht(inn) + "</td><td class='num amount-out'>" + baht(out) +
+        "</td><td class='num'>" + baht((Number(acc.openingBalance) || 0) + inn - out) + "</td></tr>";
+    }).join("");
+
+    return (
+      '<section class="card"><div class="finance-toolbar">' +
+        '<select class="control" id="finSite"><option value="">ไซต์งานทั้งหมด</option>' +
+          state.data.sites.map(function (s) { return '<option value="' + s.id + '"' + (s.id === state.finSite ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") +
+        "</select>" +
+        '<select class="control" id="finMonth"><option value="">ช่วงเดือนทั้งหมด</option>' +
+          monthOptions().map(function (m) { return '<option value="' + m + '"' + (m === state.finMonth ? " selected" : "") + ">" + m + "</option>"; }).join("") +
+        "</select>" +
+        '<label class="toggle"><input id="finIncludeAuto" type="checkbox"' + (state.finIncludeAuto ? " checked" : "") + "> รวมรายการที่ดึงอัตโนมัติ (ค่าแรง/เบิก/งวดงาน)</label>" +
+        '<button class="btn sm" id="resetFinFilter" type="button">รีเซ็ตตัวกรอง</button>' +
+        '<button class="btn sm" id="exportFinanceCsv2" type="button">ส่งออก CSV</button>' +
+      "</div></section>" +
+      '<section class="grid kpi-grid">' +
+        kpiCard("รายรับจริง (รับเงินแล้ว)", baht(income), rows.filter(function (t) { return t.type === "income" && t.status !== "pending"; }).length + " รายการ", "emerald", "↑") +
+        kpiCard("รายจ่ายจริง (จ่ายแล้ว)", baht(expense), rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).length + " รายการ", "amber", "↓") +
+        kpiCard("คงเหลือสุทธิ (กำไรเงินสด)", baht(income - expense), "รายรับจริง − รายจ่ายจริง", "navy", "฿") +
+        kpiCard("รายการรอดำเนินการ (รอรับ / รอจ่าย)", pending.length + " · " + baht(pendingSum), "ยังไม่ตัดยอดเงินสด", "rose", "!") +
+      "</section>" +
+      '<section class="grid two-col">' +
+        '<article class="card"><div class="card-head"><h2>รายรับ vs รายจ่าย รายเดือน</h2></div><div class="chart-box"><canvas id="finMonthBars"></canvas></div></article>' +
+        '<article class="card"><div class="card-head"><h2>สัดส่วนรายจ่ายตามหมวด</h2></div><div class="chart-box"><canvas id="finExpenseDonut"></canvas></div></article>' +
+      "</section>" +
+      '<section class="grid two-col">' +
+        '<article class="card"><div class="card-head"><h2>กระแสเงินสดสุทธิรายไซต์</h2></div><div class="chart-box"><canvas id="finSiteBars"></canvas></div></article>' +
+        '<article class="card"><div class="card-head"><h2>สรุปยอดบัญชี</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>บัญชี</th><th>เงินเข้า</th><th>เงินออก</th><th>คงเหลือ</th></tr></thead><tbody>' +
+          (accountRows || '<tr><td colspan="4" class="empty">ยังไม่มีบัญชี</td></tr>') +
+        "</tbody></table></div></article>" +
+      "</section>"
+    );
+  }
+
+  function financeLedgerHtml() {
+    const cats = {};
+    (state.data.categories || []).forEach(function (c) { cats[c.name] = true; });
+    (state.data.transactions || []).forEach(function (t) { if (t.category) cats[t.category] = true; });
+    const rows = financeRows().filter(function (t) {
+      if (state.finType !== "all" && t.type !== state.finType) return false;
+      if (state.finCategory && t.category !== state.finCategory) return false;
+      const q = state.finQuery.trim().toLowerCase();
+      if (q && (t.title + " " + t.counterparty + " " + t.category + " " + t.note).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+    const inn = rows.filter(function (t) { return t.type === "income"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+    const out = rows.filter(function (t) { return t.type === "expense"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+    return (
+      '<section class="card"><div class="ledger-filters">' +
+        '<div class="seg" id="finTypeSeg">' +
+          [["all", "ทั้งหมด"], ["income", "รายรับ"], ["expense", "รายจ่าย"]].map(function (t) {
+            return '<button type="button" data-fin-type="' + t[0] + '" class="' + (state.finType === t[0] ? "on" : "") + '">' + t[1] + "</button>";
+          }).join("") +
+        "</div>" +
+        '<select class="control" id="finCategory"><option value="">ทุกหมวดหมู่</option>' +
+          Object.keys(cats).map(function (name) { return '<option value="' + esc(name) + '"' + (name === state.finCategory ? " selected" : "") + ">" + esc(name) + "</option>"; }).join("") +
+        "</select>" +
+        '<input class="control" id="finQuery" placeholder="ค้นหารายการ คู่ค้า หรือหมายเหตุ" value="' + esc(state.finQuery) + '">' +
+      "</div>" +
+      '<div class="subtotal-bar"><span>รายรับ <b class="amount-in num">' + baht(inn) + "</b></span><span>รายจ่าย <b class='amount-out num'>" + baht(out) +
+        "</b></span><span>สุทธิ <b class='num'>" + baht(inn - out) + "</b></span></div>" +
+      '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>วันที่</th><th>ไซต์งาน</th><th>รายการ / คู่ค้า</th><th>หมวดหมู่</th><th>ที่มา</th><th>บัญชี</th><th>สลิป</th><th>สถานะ</th><th>จำนวนเงิน</th><th></th></tr></thead><tbody>' +
+        (rows.length ? rows.map(function (t) {
+          const site = siteById(t.siteId);
+          const acc = (state.data.accounts || []).find(function (a) { return a.id === t.accountId; });
+          return "<tr><td>" + esc(t.date) + "</td><td>" + esc(site ? site.name : "-") + "</td><td><strong>" + esc(t.title) + "</strong><div class='note'>" +
+            esc(t.counterparty || t.note || "") + "</div></td><td>" + esc(t.category) + "</td><td>" + esc(txSourceLabel(t.source)) +
+            "</td><td>" + esc(acc ? acc.name : "-") + "</td><td>" +
+            (t.slipUrl ? '<button class="btn sm" data-lightbox="' + esc(t.slipUrl) + '" data-title="สลิป" type="button">ดูสลิป</button>' : "-") +
+            "</td><td><span class='status " + (t.status === "pending" ? (t.type === "income" ? "pending-in" : "pending-out") : (t.type === "income" ? "received" : "paid-out")) + "'>" +
+            txStatusLabel(t) + "</span></td><td class='num " + (t.type === "income" ? "amount-in" : "amount-out") + "'>" +
+            (t.type === "income" ? "+" : "-") + baht(t.amount) + "</td><td><div class='actions'>" +
+            (t.status === "pending" ? '<button class="btn sm emerald" data-settle-tx="' + t.id + '" type="button">ตัดยอดแล้ว</button>' : "") +
+            ((!t.source || t.source === "manual") ? '<button class="btn sm rose" data-del-tx="' + t.id + '" type="button">ลบ</button>' : "") +
+            "</div></td></tr>";
+        }).join("") : '<tr><td colspan="10" class="empty">ไม่พบรายการตามตัวกรอง</td></tr>') +
+      "</tbody></table></div></section>"
+    );
+  }
+
+  function financeFormHtml() {
+    const type = state.finFormType;
+    return (
+      '<section class="card"><div class="card-head"><h2>บันทึกรายรับ–รายจ่ายใหม่</h2></div>' +
+        '<div class="actions" style="margin-bottom:12px">' +
+          '<div class="seg"><button type="button" data-form-type="expense" class="' + (type === "expense" ? "on" : "") + '">รายจ่าย (-)</button>' +
+          '<button type="button" data-form-type="income" class="' + (type === "income" ? "on" : "") + '">รายรับ (+)</button></div>' +
+          '<div class="seg"><button type="button" data-form-status="settled" class="' + (state.finFormStatus === "settled" ? "on" : "") + '">' +
+            (type === "income" ? "รับเงินแล้ว" : "จ่ายเงินแล้ว") + "</button>" +
+          '<button type="button" data-form-status="pending" class="' + (state.finFormStatus === "pending" ? "on" : "") + '">ตั้งเบิก/วางบิล</button></div>' +
+        "</div>" +
+        '<div class="form-grid">' +
+          '<div class="field"><label>ไซต์งาน</label><select id="txSite"><option value="">ไม่ระบุไซต์</option>' +
+            state.data.sites.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + "</option>"; }).join("") + "</select></div>" +
+          '<div class="field"><label>หมวดหมู่</label><select id="txCategory">' + categoryNameOptions(type, "", false) + "</select>" +
+            '<div class="quick-cat" style="margin-top:8px"><input id="quickCatName" placeholder="ชื่อหมวดใหม่" value="' + esc(state.quickCatName) + '">' +
+            '<button class="btn sm" id="quickAddCat" type="button">+ เพิ่มหมวดด่วน</button></div></div>' +
+          '<div class="field"><label>บัญชี / ช่องทางจ่าย</label><select id="txAccount">' +
+            (state.data.accounts || []).map(function (a) { return '<option value="' + a.id + '">' + esc(a.name) + "</option>"; }).join("") + "</select></div>" +
+          '<div class="field"><label>ชื่อรายการ *</label><input id="txTitle" placeholder="เช่น ซื้อปูนซีเมนต์"></div>' +
+          '<div class="field"><label>จำนวนเงิน (บาท) *</label><input id="txAmount" type="number" min="0" value="0"></div>' +
+          '<div class="field"><label>วันที่รายการ</label><input id="txDate" type="date" value="' + today() + '"></div>' +
+          '<div class="field"><label>ลูกค้า/ร้านค้า</label><input id="txParty" placeholder="ชื่อลูกค้าหรือร้านค้า"></div>' +
+          '<div class="field"><label>หมายเหตุ / เลขที่บิล</label><input id="txNote"></div>' +
+          '<div class="field span-2"><label>สลิป / ใบเสร็จ</label><input id="txSlip" type="file" accept="image/*"></div>' +
+        "</div>" +
+        (state.finSlip ? '<div class="thumbs"><button type="button" data-lightbox="' + esc(state.finSlip) + '" data-title="สลิป"><img src="' + esc(state.finSlip) + '" alt="สลิป"></button></div>' : "") +
+        '<div class="actions" style="margin-top:12px"><button class="btn primary" id="saveTx" type="button">บันทึกรายการ</button></div>' +
+      "</section>"
+    );
+  }
+
+  function financeCategoriesHtml() {
+    const rows = (state.data.categories || []).slice().sort(function (a, b) {
+      if (a.type !== b.type) return a.type === "expense" ? -1 : 1;
+      return (a.sortOrder || 0) - (b.sortOrder || 0);
+    });
+    return (
+      '<section class="card"><div class="card-head"><h2>เพิ่มหมวดหมู่เอง</h2></div><div class="form-grid">' +
+        '<div class="field"><label>ฝั่ง</label><select id="catType"><option value="expense"' + (state.catType === "expense" ? " selected" : "") +
+          '>ฝั่งรายจ่าย</option><option value="income"' + (state.catType === "income" ? " selected" : "") + ">ฝั่งรายรับ</option></select></div>" +
+        '<div class="field"><label>ชื่อหมวดหมู่</label><input id="catName" value="' + esc(state.catName) + '" placeholder="เช่น ค่าน้ำมันเครื่องจักร"></div>' +
+      '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveCat" type="button">+ เพิ่มหมวดหมู่</button></div></section>' +
+      '<section class="card"><div class="card-head"><h2>รายการหมวดหมู่</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ประเภท</th><th>ใช้แล้ว</th><th>ชนิด</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        rows.map(function (c) {
+          const used = (state.data.transactions || []).filter(function (t) { return t.category === c.name; }).length;
+          return "<tr><td>" + esc(c.id) + "</td><td>" + esc(c.name) + "</td><td>" + (c.type === "income" ? "รายรับ" : "รายจ่าย") +
+            "</td><td class='num'>" + used + "</td><td>" + (c.isSystem ? "ผูกอัตโนมัติ (ล็อก)" : "กำหนดเอง") +
+            "</td><td>" + (c.active === false ? "ซ่อนไว้" : "เปิดใช้") + "</td><td>" +
+            (c.isSystem ? '<span class="note">ล็อก</span>' : '<button class="btn sm" data-toggle-cat="' + c.id + '" type="button">' + (c.active === false ? "เปิดใช้" : "ซ่อน") + "</button>") +
+            "</td></tr>";
+        }).join("") +
+      "</tbody></table></div></section>"
+    );
+  }
+
+  function financeHtml() {
+    let body = financeOverviewHtml();
+    if (state.financeTab === "ledger") body = financeLedgerHtml();
+    if (state.financeTab === "new") body = financeFormHtml();
+    if (state.financeTab === "categories") body = financeCategoriesHtml();
+    return financeToolbar() + body;
+  }
+
+  function drawFinanceCharts() {
+    if (!window.Chart || state.financeTab !== "overview") return;
+    const rows = financeRows();
+    const months = {};
+    rows.forEach(function (t) {
+      const m = String(t.date || "").slice(0, 7);
+      if (!m) return;
+      months[m] = months[m] || { income: 0, expense: 0 };
+      if (t.status === "pending") return;
+      months[m][t.type === "income" ? "income" : "expense"] += Number(t.amount) || 0;
+    });
+    const labels = Object.keys(months).sort();
+    const monthCanvas = $("finMonthBars");
+    if (monthCanvas) {
+      state.charts.push(new Chart(monthCanvas, {
+        type: "bar",
+        data: {
+          labels: labels,
+          datasets: [
+            { label: "รายรับ", data: labels.map(function (m) { return months[m].income; }), backgroundColor: "#0F766E", borderRadius: 8 },
+            { label: "รายจ่าย", data: labels.map(function (m) { return months[m].expense; }), backgroundColor: "#EA580C", borderRadius: 8 }
+          ]
+        },
+        options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { font: { family: "IBM Plex Sans Thai" } } } } }
+      }));
+    }
+    const byCat = {};
+    rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).forEach(function (t) {
+      byCat[t.category || "หมวดอื่นๆ"] = (byCat[t.category || "หมวดอื่นๆ"] || 0) + (Number(t.amount) || 0);
+    });
+    const ranked = Object.keys(byCat).map(function (k) { return { name: k, value: byCat[k] }; }).sort(function (a, b) { return b.value - a.value; });
+    const top = ranked.slice(0, 3);
+    const other = ranked.slice(3).reduce(function (s, r) { return s + r.value; }, 0);
+    if (other) top.push({ name: "หมวดอื่นๆ", value: other });
+    const donut = $("finExpenseDonut");
+    if (donut) {
+      state.charts.push(new Chart(donut, {
+        type: "doughnut",
+        data: {
+          labels: top.map(function (r) { return r.name; }),
+          datasets: [{ data: top.map(function (r) { return r.value; }), backgroundColor: ["#EA580C", "#0F172A", "#0F766E", "#D97706"], borderWidth: 0 }]
+        },
+        options: { plugins: { legend: { position: "bottom", labels: { font: { family: "IBM Plex Sans Thai" } } } }, cutout: "62%", maintainAspectRatio: false }
+      }));
+    }
+    const siteCanvas = $("finSiteBars");
+    if (siteCanvas) {
+      const siteRows = state.data.sites.map(function (site) {
+        const inn = rows.filter(function (t) { return t.siteId === site.id && t.type === "income" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+        const out = rows.filter(function (t) { return t.siteId === site.id && t.type === "expense" && t.status !== "pending"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+        return { name: site.name, net: inn - out };
+      });
+      state.charts.push(new Chart(siteCanvas, {
+        type: "bar",
+        data: {
+          labels: siteRows.map(function (r) { return r.name; }),
+          datasets: [{ label: "คงเหลือสุทธิ", data: siteRows.map(function (r) { return r.net; }), backgroundColor: "#0F766E", borderRadius: 8 }]
+        },
+        options: { maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      }));
+    }
+  }
+
+  function exportFinanceCsv() {
+    const rows = financeRows();
+    const header = ["วันที่", "ไซต์งาน", "ประเภท", "หมวดหมู่", "รายการ", "คู่ค้า", "บัญชี", "สถานะ", "ที่มา", "จำนวนเงิน", "หมายเหตุ"];
+    const lines = [header.join(",")].concat(rows.map(function (t) {
+      const site = siteById(t.siteId);
+      const acc = (state.data.accounts || []).find(function (a) { return a.id === t.accountId; });
+      return [t.date, site ? site.name : "", t.type === "income" ? "รายรับ" : "รายจ่าย", t.category, t.title, t.counterparty, acc ? acc.name : "", txStatusLabel(t), txSourceLabel(t.source), t.amount, t.note]
+        .map(function (v) { return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; }).join(",");
+    }));
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "รายรับรายจ่าย-" + today() + ".csv";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast("ส่งออก CSV แล้ว ✓");
+  }
+
   function parseBulk(text) {
     return String(text || "").split(/\r?\n/).map(function (line) { return line.trim(); }).filter(Boolean).map(function (line) {
       const parts = line.split(/[\t,]/).map(function (p) { return p.trim(); });
@@ -654,7 +1049,7 @@
         '<div class="field"><label>รหัส</label><input value="สร้างอัตโนมัติเมื่อบันทึก" disabled></div>' +
         '<div class="field"><label>ชื่อ-นามสกุล</label><input id="wkName"></div>' +
         '<div class="field"><label>ตำแหน่ง / ทักษะ</label><input id="wkRole" placeholder="ช่างไม้"></div>' +
-        '<div class="field"><label>ทีม</label><select id="wkTeam">' + teams.map(function (t) { return '<option value="' + t.id + '">' + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
+        '<div class="field"><label>ทีม</label><select id="wkTeam"><option value="">— ไม่ระบุทีม —</option>' + teams.map(function (t) { return '<option value="' + t.id + '">' + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
         '<div class="field"><label>ค่าแรงต่อวัน (0 สำหรับงานเหมา)</label><input id="wkRate" type="number" min="0" value="450"></div>' +
         '<div class="field"><label>เบอร์โทร (ไม่บังคับ)</label><input id="wkPhone"></div>' +
       '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveWorker" type="button">บันทึกคนงาน</button></div></article></section>' +
@@ -667,16 +1062,17 @@
           (bulk.length ? "<br>" + bulk.slice(0, 8).map(function (r) { return esc(r.name + " · " + r.role + " · " + baht(r.dailyRate)); }).join("<br>") : "") +
         '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveBulk" type="button">นำเข้า ' + validBulk.length + " คน</button></div></section>" +
       '<section class="card"><div class="card-head"><h2>ทะเบียนคนงาน</h2><span class="note num">' + dir.length + " คน</span></div>" +
-        '<div class="toolbar"><input class="search" id="dirQuery" placeholder="ค้นหาชื่อ รหัส หรือตำแหน่ง" value="' + esc(state.dirQuery) + '">' +
+        '<div class="dir-filters"><input class="search" id="dirQuery" placeholder="ค้นหาชื่อ รหัส หรือตำแหน่ง" value="' + esc(state.dirQuery) + '">' +
         '<select class="control" id="dirTeam"><option value="">ทุกทีม</option>' + teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.dirTeam ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select>" +
         '<select class="control" id="dirType"><option value="">ทุกประเภทงาน</option><option value="construction"' + (state.dirType === "construction" ? " selected" : "") + '>ก่อสร้าง</option><option value="daily"' + (state.dirType === "daily" ? " selected" : "") + '>รายวัน</option><option value="contract"' + (state.dirType === "contract" ? " selected" : "") + ">งานเหมา</option></select></div>" +
-        '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ตำแหน่ง</th><th>ทีม</th><th>ค่าแรง</th><th>ย้ายทีม / แก้ค่าแรง</th></tr></thead><tbody>' +
+        '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ตำแหน่ง</th><th>ทีม</th><th>ค่าแรง</th><th>ย้ายทีม / แก้ค่าแรง</th></tr></thead><tbody>' +
           dir.slice(0, 80).map(function (w) {
             const team = teamById(w.teamId);
-            return "<tr><td>" + esc(w.code) + "</td><td>" + esc(w.name) + "</td><td>" + esc(w.role) + "</td><td>" + esc(team ? team.name : "-") +
-              "</td><td class='num'>" + baht(w.dailyRate) + "</td><td><div class='actions'><input class='control' style='width:90px' data-rate='" + w.id + "' type='number' value='" + w.dailyRate + "'>" +
-              "<select class='control' data-move='" + w.id + "'>" + teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === w.teamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") +
-              "</select><button class='btn sm' data-save-worker='" + w.id + "' type='button'>บันทึก</button></div></td></tr>";
+            return "<tr data-worker-row='" + esc(w.id) + "'><td>" + esc(w.code) + "</td><td>" + esc(w.name) + "</td><td>" + esc(w.role) + "</td><td>" + esc(team ? team.name : "— ไม่ระบุทีม —") +
+              "</td><td class='num'>" + baht(w.dailyRate) + "</td><td><div class='worker-edit'><input class='control' data-rate='" + esc(w.id) + "' type='number' value='" + w.dailyRate + "'>" +
+              "<select class='control' data-move='" + esc(w.id) + "'><option value=''" + (!w.teamId ? " selected" : "") + ">— ไม่ระบุทีม —</option>" +
+              teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === w.teamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") +
+              "</select><button class='btn sm' data-save-worker='" + esc(w.id) + "' data-worker-name='" + esc(w.name) + "' type='button'>บันทึก</button></div></td></tr>";
           }).join("") +
         "</tbody></table></div>" +
         (dir.length > 80 ? '<p class="note">แสดง 80 คนแรกจาก ' + dir.length + " คน ใช้ช่องค้นหาเพื่อเจาะจง</p>" : "") +
@@ -701,14 +1097,11 @@
     else if (state.view === "construction") view.innerHTML = constructionHtml();
     else if (state.view === "contracts") view.innerHTML = contractsHtml();
     else if (state.view === "advances") view.innerHTML = advancesHtml();
+    else if (state.view === "finance") view.innerHTML = financeHtml();
     else view.innerHTML = setupHtml();
     if (state.view === "overview") drawOverviewCharts();
+    if (state.view === "finance") drawFinanceCharts();
     bindView();
-  }
-
-  async function refreshFrom(result) {
-    state.data = result.data;
-    render();
   }
 
   async function saveAttendance(workerId, patch) {
@@ -722,9 +1115,10 @@
         records: [{ workerId: workerId, teamId: worker.teamId, status: status, otHours: status === "absent" ? 0 : otHours }]
       });
       state.data = result.data;
+      toast("บันทึกสำเร็จ ✓ เช็กชื่อ " + (worker ? worker.name : workerId));
       render();
     } catch (err) {
-      toast(err.message, true);
+      toast("บันทึกไม่สำเร็จ: " + err.message, true, true);
     }
   }
 
@@ -752,6 +1146,7 @@
     if (state.view === "construction") bindConstruction();
     if (state.view === "contracts") bindContracts();
     if (state.view === "advances") bindAdvances();
+    if (state.view === "finance") bindFinance();
     if (state.view === "setup") bindSetup();
   }
 
@@ -766,41 +1161,32 @@
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
     $("hideNormal").addEventListener("change", function () { state.hideNormal = this.checked; render(); });
-    $("markAllPresent").addEventListener("click", async function () {
+    $("markAllPresent").addEventListener("click", function () {
       const records = workersOf(state.attendanceTeamId).map(function (w) {
         return { workerId: w.id, teamId: w.teamId, status: "present", otHours: 0 };
       });
-      try {
-        const result = await API.mutate("saveAttendanceBatch", { date: state.attendanceDate, records: records });
-        state.data = result.data;
-        toast("บันทึกมาครบทั้งทีมแล้ว");
-        render();
-      } catch (err) { toast(err.message, true); }
+      runSave(this, function () {
+        return API.mutate("saveAttendanceBatch", { date: state.attendanceDate, records: records });
+      }, "บันทึกสำเร็จ ✓ มาครบทั้งทีม").catch(function () {});
     });
-    $("copyYesterday").addEventListener("click", async function () {
+    $("copyYesterday").addEventListener("click", function () {
       const y = MockData.addDays(state.attendanceDate, -1);
       const records = workersOf(state.attendanceTeamId).map(function (w) {
         const prev = attOf(y, w.id);
         return { workerId: w.id, teamId: w.teamId, status: prev ? prev.status : "present", otHours: prev ? prev.otHours : 0 };
       });
-      try {
-        const result = await API.mutate("saveAttendanceBatch", { date: state.attendanceDate, records: records });
-        state.data = result.data;
-        toast("คัดลอกสถานะจากเมื่อวานแล้ว");
-        render();
-      } catch (err) { toast(err.message, true); }
+      runSave(this, function () {
+        return API.mutate("saveAttendanceBatch", { date: state.attendanceDate, records: records });
+      }, "บันทึกสำเร็จ ✓ คัดลอกจากเมื่อวาน").catch(function () {});
     });
-    $("confirmTeam").addEventListener("click", async function () {
+    $("confirmTeam").addEventListener("click", function () {
       const records = workersOf(state.attendanceTeamId).map(function (w) {
         const a = attOf(state.attendanceDate, w.id);
         return { workerId: w.id, teamId: w.teamId, status: a ? a.status : "present", otHours: a ? a.otHours : 0 };
       });
-      try {
-        const result = await API.mutate("saveAttendanceBatch", { date: state.attendanceDate, records: records, confirmTeamId: state.attendanceTeamId });
-        state.data = result.data;
-        toast("ยืนยันเช็กชื่อทีมแล้ว");
-        render();
-      } catch (err) { toast(err.message, true); }
+      runSave(this, function () {
+        return API.mutate("saveAttendanceBatch", { date: state.attendanceDate, records: records, confirmTeamId: state.attendanceTeamId });
+      }, "บันทึกสำเร็จ ✓ ยืนยันเช็กชื่อทีมแล้ว").catch(function () {});
     });
     $("view").querySelectorAll(".worker-row").forEach(function (row) {
       const id = row.getAttribute("data-worker");
@@ -811,36 +1197,61 @@
         btn.addEventListener("click", function () { saveAttendance(id, { otHours: Number(btn.getAttribute("data-ot")) }); });
       });
     });
-    $("saveTeamLog").addEventListener("click", async function () {
-      try {
+    $("saveTeamLog").addEventListener("click", function () {
+      const btn = this;
+      runSave(btn, async function () {
         const photos = await readPhotos($("teamPhotos"));
-        const result = await API.mutate("addTeamLog", {
+        return API.mutate("addTeamLog", {
           date: state.attendanceDate,
           teamId: state.attendanceTeamId,
           output: $("teamOutput").value.trim(),
           photos: photos
         });
-        state.data = result.data;
-        toast("บันทึกผลงานทีมแล้ว");
-        render();
-      } catch (err) { toast(err.message, true); }
+      }, "บันทึกสำเร็จ ✓ ผลงานทีม").catch(function () {});
+    });
+  }
+
+  async function addPhaseFromInput(inputId, button) {
+    const name = ($(inputId) && $(inputId).value.trim()) || "";
+    if (!name) return toast("กรุณาใส่ชื่อเฟสงาน", true, true);
+    await runSave(button, function () {
+      return API.mutate("addSitePhase", { siteId: state.siteId, name: name });
+    }, 'เพิ่มเฟสงาน "' + name + '" แล้ว ✓', function (result) {
+      state.data = result.data;
+      state.progPhaseName = name;
+      state.newPhaseName = "";
+      render();
     });
   }
 
   function bindConstruction() {
     $("view").querySelectorAll("[data-site]").forEach(function (btn) {
-      btn.addEventListener("click", function () { state.siteId = btn.getAttribute("data-site"); render(); });
+      btn.addEventListener("click", function () { state.siteId = btn.getAttribute("data-site"); state.progPhaseName = ""; render(); });
     });
     const slider = $("progPercent");
     if (slider) slider.addEventListener("input", function () { $("progPercentLabel").textContent = slider.value + "%"; });
     const phaseSelect = $("progPhase");
     if (phaseSelect) phaseSelect.addEventListener("change", function () {
+      state.progPhaseName = phaseSelect.value;
       const opt = phaseSelect.options[phaseSelect.selectedIndex];
       $("progPhasePercent").value = opt ? (opt.getAttribute("data-progress") || "0") : "0";
     });
+    ["newPhaseName", "newPhaseNameInline"].forEach(function (id) {
+      if ($(id)) $(id).addEventListener("input", function () { state.newPhaseName = this.value; });
+    });
+    if ($("addPhaseBtn")) $("addPhaseBtn").addEventListener("click", function () { addPhaseFromInput("newPhaseName", this).catch(function () {}); });
+    if ($("addPhaseBtnInline")) $("addPhaseBtnInline").addEventListener("click", function () { addPhaseFromInput("newPhaseNameInline", this).catch(function () {}); });
+    $("view").querySelectorAll("[data-del-phase]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const name = btn.getAttribute("data-del-phase");
+        runSave(btn, function () {
+          return API.mutate("deleteSitePhase", { siteId: state.siteId, phaseName: name });
+        }, 'ลบเฟสงาน "' + name + '" แล้ว ✓').catch(function () {});
+      });
+    });
     const save = $("saveProgress");
-    if (save) save.addEventListener("click", async function () {
-      try {
+    if (save) save.addEventListener("click", function () {
+      runSave(save, async function () {
         const photos = await readPhotos($("progPhotos"));
         const phaseName = $("progPhase") ? $("progPhase").value : "";
         const phaseProgress = $("progPhasePercent") ? Number($("progPhasePercent").value) || 0 : 0;
@@ -854,18 +1265,15 @@
           photos: photos,
           date: today()
         });
-        state.data = result.data;
         if (phaseName) {
-          const phaseResult = await API.mutate("updateSitePhase", {
+          return API.mutate("updateSitePhase", {
             siteId: state.siteId,
             phaseName: phaseName,
             progress: phaseProgress
           });
-          state.data = phaseResult.data;
         }
-        toast("บันทึกความคืบหน้าแล้ว");
-        render();
-      } catch (err) { toast(err.message, true); }
+        return result;
+      }, "บันทึกสำเร็จ ✓ ความคืบหน้าไซต์").catch(function () {});
     });
   }
 
@@ -879,21 +1287,18 @@
       row.addEventListener("click", function () { state.contractId = row.getAttribute("data-contract"); render(); });
     });
     $("view").querySelectorAll("[data-toggle-ms]").forEach(function (btn) {
-      btn.addEventListener("click", async function () {
-        try {
-          const result = await API.mutate("toggleMilestone", { id: btn.getAttribute("data-toggle-ms") });
-          state.data = result.data;
-          toast("อัปเดตงวดงานแล้ว");
-          render();
-        } catch (err) { toast(err.message, true); }
+      btn.addEventListener("click", function () {
+        runSave(btn, function () {
+          return API.mutate("toggleMilestone", { id: btn.getAttribute("data-toggle-ms") });
+        }, "บันทึกสำเร็จ ✓ อัปเดตงวดงานแล้ว").catch(function () {});
       });
     });
     const saveVo = $("saveVo");
-    if (saveVo) saveVo.addEventListener("click", async function () {
+    if (saveVo) saveVo.addEventListener("click", function () {
       const title = $("voTitle").value.trim();
-      if (!title) return toast("กรุณาใส่ชื่องาน", true);
-      try {
-        const result = await API.mutate("addVariation", {
+      if (!title) return toast("กรุณาใส่ชื่องาน", true, true);
+      runSave(saveVo, function () {
+        return API.mutate("addVariation", {
           contractId: state.contractId,
           type: $("voType").value,
           title: title,
@@ -901,17 +1306,14 @@
           note: $("voNote").value.trim(),
           date: today()
         });
-        state.data = result.data;
-        toast("บันทึก VO แล้ว");
-        render();
-      } catch (err) { toast(err.message, true); }
+      }, "บันทึกสำเร็จ ✓ VO " + title).catch(function () {});
     });
     const saveProg = $("saveContractProgress");
-    if (saveProg) saveProg.addEventListener("click", async function () {
-      try {
+    if (saveProg) saveProg.addEventListener("click", function () {
+      runSave(saveProg, async function () {
         const contract = state.data.contracts.find(function (c) { return c.id === state.contractId; });
         const photos = await readPhotos($("cPhotos"));
-        const result = await API.mutate("addProgressLog", {
+        return API.mutate("addProgressLog", {
           siteId: contract ? contract.siteId : "",
           teamId: contract ? contract.teamId : "",
           contractId: state.contractId,
@@ -920,10 +1322,7 @@
           photos: photos,
           date: $("cDate").value || today()
         });
-        state.data = result.data;
-        toast("บันทึกความคืบหน้างานเหมาแล้ว");
-        render();
-      } catch (err) { toast(err.message, true); }
+      }, "บันทึกสำเร็จ ✓ ความคืบหน้างานเหมา").catch(function () {});
     });
   }
 
@@ -952,17 +1351,18 @@
         const photos = await readPhotos(this);
         state.advanceSlip = photos[0] || "";
         render();
-      } catch (err) { toast(err.message, true); }
+      } catch (err) { toast(err.message, true, true); }
     });
-    $("saveAdvance").addEventListener("click", async function () {
-      if (!state.advanceWorkerId) return toast("กรุณาเลือกคนงาน", true);
-      if (!(state.advanceAmount > 0)) return toast("กรุณาใส่จำนวนเงิน", true);
+    $("saveAdvance").addEventListener("click", function () {
+      if (!state.advanceWorkerId) return toast("กรุณาเลือกคนงาน", true, true);
+      if (!(state.advanceAmount > 0)) return toast("กรุณาใส่จำนวนเงิน", true, true);
       const remain = earnedThisMonth(state.advanceWorkerId) - advancedThisMonth(state.advanceWorkerId);
       if (state.advanceAmount > remain && !state.advanceOverride.trim()) {
-        return toast("ยอดเกินวงเงิน กรุณาใส่หมายเหตุอนุมัติเกินวงเงิน", true);
+        return toast("ยอดเกินวงเงิน กรุณาใส่หมายเหตุอนุมัติเกินวงเงิน", true, true);
       }
-      try {
-        const result = await API.mutate("addAdvance", {
+      const worker = workerById(state.advanceWorkerId);
+      runSave(this, function () {
+        return API.mutate("addAdvance", {
           workerId: state.advanceWorkerId,
           type: state.advanceType,
           amount: state.advanceAmount,
@@ -970,43 +1370,150 @@
           overrideNote: state.advanceOverride,
           slipPhoto: state.advanceSlip
         });
+      }, "บันทึกสำเร็จ ✓ ส่งคำขอเบิกของ " + (worker ? worker.name : ""), function (result) {
         state.data = result.data;
         state.advanceNote = "";
         state.advanceOverride = "";
         state.advanceSlip = "";
-        toast("ส่งคำขอเบิกแล้ว รออนุมัติ");
         render();
-      } catch (err) { toast(err.message, true); }
+      }).catch(function () {});
     });
     $("view").querySelectorAll("[data-filter]").forEach(function (btn) {
       btn.addEventListener("click", function () { state.advanceFilter = btn.getAttribute("data-filter"); render(); });
     });
-    $("approveAll").addEventListener("click", async function () {
-      try {
-        const result = await API.mutate("batchApproveAdvances", {});
-        state.data = result.data;
-        toast("อนุมัติรายการที่รอทั้งหมดแล้ว");
-        render();
-      } catch (err) { toast(err.message, true); }
+    $("approveAll").addEventListener("click", function () {
+      runSave(this, function () { return API.mutate("batchApproveAdvances", {}); }, "บันทึกสำเร็จ ✓ อนุมัติรายการที่รอทั้งหมดแล้ว").catch(function () {});
     });
     $("view").querySelectorAll("[data-adv]").forEach(function (btn) {
-      btn.addEventListener("click", async function () {
-        try {
-          const result = await API.mutate("updateAdvanceStatus", { id: btn.getAttribute("data-adv"), status: btn.getAttribute("data-status") });
-          state.data = result.data;
-          toast("อัปเดตสถานะการเบิกแล้ว");
-          render();
-        } catch (err) { toast(err.message, true); }
+      btn.addEventListener("click", function () {
+        runSave(btn, function () {
+          return API.mutate("updateAdvanceStatus", { id: btn.getAttribute("data-adv"), status: btn.getAttribute("data-status") });
+        }, "บันทึกสำเร็จ ✓ อัปเดตสถานะการเบิกแล้ว").catch(function () {});
+      });
+    });
+  }
+
+  function bindFinance() {
+    $("view").querySelectorAll("[data-fin-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () { state.financeTab = btn.getAttribute("data-fin-tab"); render(); });
+    });
+    const exportBtn = $("exportFinanceCsv");
+    const exportBtn2 = $("exportFinanceCsv2");
+    if (exportBtn) exportBtn.addEventListener("click", exportFinanceCsv);
+    if (exportBtn2) exportBtn2.addEventListener("click", exportFinanceCsv);
+    if ($("syncAutoTx")) $("syncAutoTx").addEventListener("click", function () {
+      runSave(this, function () { return API.mutate("syncAutoTransactions", {}); }, "บันทึกสำเร็จ ✓ ดึงยอดจากงานเดิมแล้ว").catch(function () {});
+    });
+    if ($("finSite")) $("finSite").addEventListener("change", function () { state.finSite = this.value; render(); });
+    if ($("finMonth")) $("finMonth").addEventListener("change", function () { state.finMonth = this.value; render(); });
+    if ($("finIncludeAuto")) $("finIncludeAuto").addEventListener("change", function () { state.finIncludeAuto = this.checked; render(); });
+    if ($("resetFinFilter")) $("resetFinFilter").addEventListener("click", function () {
+      state.finSite = ""; state.finMonth = ""; state.finIncludeAuto = true; render();
+    });
+    $("view").querySelectorAll("[data-fin-type]").forEach(function (btn) {
+      btn.addEventListener("click", function () { state.finType = btn.getAttribute("data-fin-type"); render(); });
+    });
+    if ($("finCategory")) $("finCategory").addEventListener("change", function () { state.finCategory = this.value; render(); });
+    if ($("finQuery")) $("finQuery").addEventListener("input", function () {
+      state.finQuery = this.value;
+      const pos = this.selectionStart;
+      render();
+      const el = $("finQuery");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    });
+    $("view").querySelectorAll("[data-settle-tx]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        runSave(btn, function () {
+          return API.mutate("updateTransactionStatus", { id: btn.getAttribute("data-settle-tx"), status: "settled" });
+        }, "บันทึกสำเร็จ ✓ ตัดยอดรายการแล้ว").catch(function () {});
+      });
+    });
+    $("view").querySelectorAll("[data-del-tx]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        runSave(btn, function () {
+          return API.mutate("deleteTransaction", { id: btn.getAttribute("data-del-tx") });
+        }, "บันทึกสำเร็จ ✓ ลบรายการแล้ว").catch(function () {});
+      });
+    });
+    $("view").querySelectorAll("[data-form-type]").forEach(function (btn) {
+      btn.addEventListener("click", function () { state.finFormType = btn.getAttribute("data-form-type"); render(); });
+    });
+    $("view").querySelectorAll("[data-form-status]").forEach(function (btn) {
+      btn.addEventListener("click", function () { state.finFormStatus = btn.getAttribute("data-form-status"); render(); });
+    });
+    if ($("quickCatName")) $("quickCatName").addEventListener("input", function () { state.quickCatName = this.value; });
+    if ($("quickAddCat")) $("quickAddCat").addEventListener("click", function () {
+      const name = ($("quickCatName").value || "").trim();
+      if (!name) return toast("กรุณาใส่ชื่อหมวดหมู่", true, true);
+      runSave(this, function () {
+        return API.mutate("saveCategory", { name: name, type: state.finFormType });
+      }, 'บันทึกสำเร็จ ✓ เพิ่มหมวด "' + name + '"', function (result) {
+        state.data = result.data;
+        state.quickCatName = "";
+        render();
+      }).catch(function () {});
+    });
+    if ($("txSlip")) $("txSlip").addEventListener("change", async function () {
+      try {
+        const photos = await readPhotos(this);
+        state.finSlip = photos[0] || "";
+        render();
+      } catch (err) { toast("บันทึกไม่สำเร็จ: " + err.message, true, true); }
+    });
+    if ($("saveTx")) $("saveTx").addEventListener("click", function () {
+      const title = $("txTitle").value.trim();
+      const amount = Number($("txAmount").value) || 0;
+      if (!title) return toast("กรุณาใส่ชื่อรายการ", true, true);
+      if (!(amount > 0)) return toast("กรุณาใส่จำนวนเงิน", true, true);
+      runSave(this, function () {
+        return API.mutate("saveTransaction", {
+          date: $("txDate").value || today(),
+          siteId: $("txSite").value,
+          type: state.finFormType,
+          category: $("txCategory").value,
+          title: title,
+          counterparty: $("txParty").value.trim(),
+          accountId: $("txAccount").value,
+          amount: amount,
+          status: state.finFormStatus,
+          note: $("txNote").value.trim(),
+          slipPhoto: state.finSlip
+        });
+      }, "บันทึกสำเร็จ ✓ " + title + " " + baht(amount), function (result) {
+        state.data = result.data;
+        state.finSlip = "";
+        state.financeTab = "ledger";
+        render();
+      }).catch(function () {});
+    });
+    if ($("catType")) $("catType").addEventListener("change", function () { state.catType = this.value; });
+    if ($("catName")) $("catName").addEventListener("input", function () { state.catName = this.value; });
+    if ($("saveCat")) $("saveCat").addEventListener("click", function () {
+      const name = ($("catName").value || "").trim();
+      if (!name) return toast("กรุณาใส่ชื่อหมวดหมู่", true, true);
+      runSave(this, function () {
+        return API.mutate("saveCategory", { name: name, type: $("catType").value });
+      }, 'บันทึกสำเร็จ ✓ เพิ่มหมวด "' + name + '"', function (result) {
+        state.data = result.data;
+        state.catName = "";
+        render();
+      }).catch(function () {});
+    });
+    $("view").querySelectorAll("[data-toggle-cat]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        runSave(btn, function () {
+          return API.mutate("toggleCategoryActive", { id: btn.getAttribute("data-toggle-cat") });
+        }, "บันทึกสำเร็จ ✓ อัปเดตสถานะหมวดหมู่แล้ว").catch(function () {});
       });
     });
   }
 
   function bindSetup() {
-    $("saveJob").addEventListener("click", async function () {
+    $("saveJob").addEventListener("click", function () {
       const name = $("jobName").value.trim();
-      if (!name) return toast("กรุณาใส่ชื่องาน", true);
-      try {
-        const result = await API.mutate("addSite", {
+      if (!name) return toast("กรุณาใส่ชื่องาน", true, true);
+      runSave(this, function () {
+        return API.mutate("addSite", {
           type: $("jobType").value,
           name: name,
           location: $("jobLocation").value.trim(),
@@ -1016,26 +1523,20 @@
           dueDate: $("jobDue").value,
           teamName: $("jobTeam").value.trim()
         });
-        state.data = result.data;
-        toast("เพิ่มงานใหม่แล้ว ไซต์และทีมพร้อมใช้ในทุกหน้า");
-        render();
-      } catch (err) { toast(err.message, true); }
+      }, "บันทึกสำเร็จ ✓ เพิ่มงาน " + name).catch(function () {});
     });
-    $("saveWorker").addEventListener("click", async function () {
+    $("saveWorker").addEventListener("click", function () {
       const name = $("wkName").value.trim();
-      if (!name) return toast("กรุณาใส่ชื่อคนงาน", true);
-      try {
-        const result = await API.mutate("addWorker", {
+      if (!name) return toast("กรุณาใส่ชื่อคนงาน", true, true);
+      runSave(this, function () {
+        return API.mutate("addWorker", {
           name: name,
           role: $("wkRole").value.trim() || "กรรมกร",
           teamId: $("wkTeam").value,
           dailyRate: Number($("wkRate").value) || 0,
           phone: $("wkPhone").value.trim()
         });
-        state.data = result.data;
-        toast("เพิ่มคนงานแล้ว พร้อมใช้ในหน้าเช็กชื่อและเบิกเงิน");
-        render();
-      } catch (err) { toast(err.message, true); }
+      }, "บันทึกสำเร็จ ✓ เพิ่มคนงาน " + name).catch(function () {});
     });
     $("bulkTeam").addEventListener("change", function () { state.bulkTeamId = this.value; });
     $("bulkText").addEventListener("input", function () {
@@ -1045,16 +1546,16 @@
       const el = $("bulkText");
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
-    $("saveBulk").addEventListener("click", async function () {
+    $("saveBulk").addEventListener("click", function () {
       const rows = parseBulk(state.bulkText).filter(function (r) { return r.ok; });
-      if (!rows.length) return toast("ยังไม่มีรายชื่อที่นำเข้าได้", true);
-      try {
-        const result = await API.mutate("bulkAddWorkers", { teamId: $("bulkTeam").value, workers: rows });
+      if (!rows.length) return toast("ยังไม่มีรายชื่อที่นำเข้าได้", true, true);
+      runSave(this, function () {
+        return API.mutate("bulkAddWorkers", { teamId: $("bulkTeam").value, workers: rows });
+      }, "บันทึกสำเร็จ ✓ นำเข้าคนงาน " + rows.length + " คน", function (result) {
         state.data = result.data;
         state.bulkText = "";
-        toast("นำเข้าคนงาน " + rows.length + " คนแล้ว");
         render();
-      } catch (err) { toast(err.message, true); }
+      }).catch(function () {});
     });
     $("dirQuery").addEventListener("input", function () {
       state.dirQuery = this.value;
@@ -1066,22 +1567,27 @@
     $("dirTeam").addEventListener("change", function () { state.dirTeam = this.value; render(); });
     $("dirType").addEventListener("change", function () { state.dirType = this.value; render(); });
     $("view").querySelectorAll("[data-save-worker]").forEach(function (btn) {
-      btn.addEventListener("click", async function () {
+      btn.addEventListener("click", function () {
+        const row = btn.closest("tr");
         const id = btn.getAttribute("data-save-worker");
-        const rate = $("view").querySelector('[data-rate="' + id + '"]').value;
-        const teamId = $("view").querySelector('[data-move="' + id + '"]').value;
-        try {
-          const result = await API.mutate("updateWorker", { id: id, dailyRate: Number(rate) || 0, teamId: teamId });
+        const name = btn.getAttribute("data-worker-name") || "";
+        const rate = row.querySelector("[data-rate]").value;
+        const teamId = row.querySelector("[data-move]").value;
+        const team = teamById(teamId);
+        runSave(btn, function () {
+          return API.mutate("updateWorker", { id: id, name: name, dailyRate: Number(rate) || 0, teamId: teamId });
+        }, "บันทึกสำเร็จ ✓ " + name + " · " + baht(rate) + " · " + (team ? team.name : "ไม่ระบุทีม"), function (result) {
           state.data = result.data;
-          toast("อัปเดตคนงานแล้ว");
           render();
-        } catch (err) { toast(err.message, true); }
+          const again = $("view").querySelector('[data-save-worker="' + id + '"]');
+          if (again) flashSaved(again, again.closest("tr"));
+        }).catch(function () {});
       });
     });
   }
 
   function openSettings() {
-    $("gasUrlInput").value = API.getGasUrl();
+    $("gasUrlInput").value = API.isLive() ? API.getGasUrl() : "";
     $("gasTokenInput").value = API.getToken();
     $("connHint").textContent = API.isLive()
       ? "กำลังใช้ Google Sheets ผ่าน Web App ที่บันทึกไว้"
@@ -1100,7 +1606,7 @@
       if (message) toast(message);
     } catch (err) {
       state.error = err.message;
-      toast(err.message, true);
+      toast(err.message, true, true);
     }
     state.loading = false;
     render();
@@ -1144,7 +1650,7 @@
         renderNav();
       } catch (err) {
         $("connHint").textContent = err.message;
-        toast(err.message, true);
+        toast(err.message, true, true);
       }
     });
     $("syncBtn").addEventListener("click", async function () {
@@ -1158,7 +1664,7 @@
       await reloadData("กลับโหมดทดลองแล้ว");
     });
     $("resetDemoBtn").addEventListener("click", async function () {
-      if (API.isLive()) return toast("รีเซ็ตได้เฉพาะโหมดทดลอง", true);
+      if (API.isLive()) return toast("รีเซ็ตได้เฉพาะโหมดทดลอง", true, true);
       state.data = API.resetDemo();
       toast("รีเซ็ตข้อมูลทดลองแล้ว");
       render();
@@ -1175,7 +1681,7 @@
         URL.revokeObjectURL(a.href);
         toast("ดาวน์โหลด Code.gs แล้ว นำไปวางใน Apps Script ได้เลย");
       } catch (err) {
-        toast("ดาวน์โหลดไม่สำเร็จ เปิดไฟล์ gas/Code.gs จากโปรเจกต์แทน", true);
+        toast("ดาวน์โหลดไม่สำเร็จ เปิดไฟล์ gas/Code.gs จากโปรเจกต์แทน", true, true);
       }
     });
     window.addEventListener("hashchange", function () {
