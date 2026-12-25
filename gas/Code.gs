@@ -56,6 +56,12 @@ var DEFAULT_OT_SETTINGS = {
   autoSyncFinance: true
 };
 
+var DEFAULT_WORK_TYPES = [
+  { id: "construction", label: "ก่อสร้าง", isSystem: true },
+  { id: "daily", label: "รายวัน", isSystem: true },
+  { id: "contract", label: "งานเหมา", isSystem: true }
+];
+
 var COLLECTION_SHEETS = {
   sites: "Sites",
   teams: "Teams",
@@ -86,9 +92,11 @@ function beginRequest_() {
     includeNextWorkerSeq: false,
     includeConfirmations: false,
     includeOtSettings: false,
+    includeWorkTypes: false,
     txState: null,
     financeMaps: null,
-    otSettings: null
+    otSettings: null,
+    workTypes: null
   };
 }
 
@@ -155,6 +163,7 @@ function setupDatabase() {
   }
   seedFinanceDefaults_();
   ensurePayrollSchema_();
+  ensureWorkTypesMeta_();
   var folders = ensurePhotoFolders_();
   PropertiesService.getScriptProperties().setProperty("PHOTO_FOLDER_ID", folders.root.getId());
   setMeta_("setupAt", new Date().toISOString());
@@ -409,6 +418,7 @@ function handleRequest_(req) {
     }
     beginRequest_();
     ensurePayrollSchema_();
+    ensureWorkTypesMeta_();
     if (action === "getAllData") {
       var all = getAllData_();
       endRequest_();
@@ -477,6 +487,7 @@ function dispatchWrite_(action, req) {
   if (action === "deleteDailyPlan") return deleteDailyPlan_(req);
   if (action === "copyDailyPlans") return copyDailyPlans_(req);
   if (action === "saveOtSettings") return saveOtSettings_(req);
+  if (action === "saveWorkType") return saveWorkType_(req);
   if (action === "saveWorkerRatesBatch") return saveWorkerRatesBatch_(req);
   if (action === "saveBonusesBatch") return saveBonusesBatch_(req);
   if (action === "deleteBonus") return deleteBonus_(req);
@@ -652,6 +663,7 @@ function getAllData_() {
     dailyPlans: mappedCollection_("dailyPlans"),
     bonuses: mappedCollection_("bonuses"),
     otSettings: getOtSettings_(),
+    workTypes: getWorkTypes_(),
     confirmations: parseJson_(getMeta_("confirmations"), {}),
     nextWorkerSeq: num_(getMeta_("nextWorkerSeq") || 1)
   };
@@ -693,6 +705,7 @@ function buildPatch_(action, result) {
   if (_ctx && _ctx.includeNextWorkerSeq) patch.nextWorkerSeq = num_(getMeta_("nextWorkerSeq") || 1);
   if (_ctx && _ctx.includeConfirmations) patch.confirmations = parseJson_(getMeta_("confirmations"), {});
   if (_ctx && _ctx.includeOtSettings) patch.otSettings = getOtSettings_();
+  if (_ctx && _ctx.includeWorkTypes) patch.workTypes = getWorkTypes_();
   if (result && result.plan && result.plan.id) {
     patch.upsert.dailyPlans = patch.upsert.dailyPlans || [];
     var hasPlan = patch.upsert.dailyPlans.some(function (p) { return String(p.id) === String(result.plan.id); });
@@ -763,8 +776,8 @@ function addSite_(req) {
   }
   var siteId = existingSiteId || uid_("S");
   var teamId = String(req.teamRecordId || "").trim() || uid_("T");
-  var type = req.type || "construction";
-  var phases = type === "construction" ? defaultPhases_(0) : [];
+  var type = resolveWorkTypeId_(req.type || "construction");
+  var phases = usesConstructionPhases_(type) ? defaultPhases_(0) : [];
   appendRows_("Sites", [[
     siteId, req.name, req.location || "", type, req.foreman || "", num_(req.budget), num_(req.headcount),
     req.dueDate || "", 0, JSON.stringify(phases), new Date().toISOString()
@@ -1480,6 +1493,139 @@ function saveOtSettings_(req) {
   recomputeAttendanceWages_();
   if (settings.autoSyncFinance) syncAutoTransactions_();
   return { otSettings: settings };
+}
+
+function normalizeWorkTypeLabel_(label) {
+  return String(label || "").replace(/\s+/g, " ").trim();
+}
+
+function workTypeKey_(label) {
+  return normalizeWorkTypeLabel_(label).toLowerCase();
+}
+
+function isSystemWorkType_(id) {
+  return DEFAULT_WORK_TYPES.some(function (row) { return row.id === id; });
+}
+
+function usesConstructionPhases_(type) {
+  return type !== "daily" && type !== "contract";
+}
+
+function cloneWorkType_(row) {
+  return {
+    id: String(row.id),
+    label: normalizeWorkTypeLabel_(row.label) || String(row.id),
+    isSystem: Boolean(row.isSystem) || isSystemWorkType_(row.id),
+    createdAt: row.createdAt || ""
+  };
+}
+
+function getWorkTypes_() {
+  if (_ctx && _ctx.workTypes) return _ctx.workTypes;
+  var stored = parseJson_(getMeta_("workTypes"), []);
+  var list = DEFAULT_WORK_TYPES.map(cloneWorkType_);
+  var seenIds = {};
+  var seenLabels = {};
+  list.forEach(function (row) {
+    seenIds[row.id] = true;
+    seenLabels[workTypeKey_(row.label)] = true;
+  });
+  function addCustom(row) {
+    if (!row) return;
+    var id = String(row.id || "").trim();
+    var label = normalizeWorkTypeLabel_(row.label || row.name || id);
+    if (!id || !label) return;
+    if (seenIds[id] || isSystemWorkType_(id)) return;
+    if (seenLabels[workTypeKey_(label)]) return;
+    list.push(cloneWorkType_({ id: id, label: label, isSystem: false, createdAt: row.createdAt || "" }));
+    seenIds[id] = true;
+    seenLabels[workTypeKey_(label)] = true;
+  }
+  (Array.isArray(stored) ? stored : []).forEach(addCustom);
+  try {
+    readSheetSafe_("Sites").forEach(function (site) {
+      var id = String(site.type || "").trim();
+      if (id && !seenIds[id] && !isSystemWorkType_(id)) addCustom({ id: id, label: id });
+    });
+    readSheetSafe_("Teams").forEach(function (team) {
+      var id = String(team.workType || "").trim();
+      if (id && !seenIds[id] && !isSystemWorkType_(id)) addCustom({ id: id, label: id });
+    });
+  } catch (err) {}
+  if (_ctx) _ctx.workTypes = list;
+  return list;
+}
+
+function persistCustomWorkTypes_(list) {
+  var custom = (list || []).filter(function (row) { return row && !row.isSystem && !isSystemWorkType_(row.id); }).map(cloneWorkType_);
+  setMeta_("workTypes", JSON.stringify(custom));
+  if (_ctx) {
+    _ctx.workTypes = DEFAULT_WORK_TYPES.map(cloneWorkType_).concat(custom);
+    _ctx.includeWorkTypes = true;
+  }
+}
+
+function findWorkType_(types, idOrLabel) {
+  var needle = String(idOrLabel || "").trim();
+  if (!needle) return null;
+  var i;
+  for (i = 0; i < types.length; i++) {
+    if (String(types[i].id) === needle) return types[i];
+  }
+  var key = workTypeKey_(needle);
+  for (i = 0; i < types.length; i++) {
+    if (workTypeKey_(types[i].label) === key) return types[i];
+  }
+  return null;
+}
+
+function resolveWorkTypeId_(type) {
+  var types = getWorkTypes_();
+  var found = findWorkType_(types, type);
+  if (found) return found.id;
+  var label = normalizeWorkTypeLabel_(type);
+  if (!label) return "construction";
+  var created = {
+    id: uid_("WT"),
+    label: label,
+    isSystem: false,
+    createdAt: new Date().toISOString()
+  };
+  types.push(created);
+  persistCustomWorkTypes_(types);
+  return created.id;
+}
+
+function saveWorkType_(req) {
+  var label = normalizeWorkTypeLabel_(req.label || req.name);
+  if (!label) throw new Error("กรุณาใส่ชื่อประเภทงาน");
+  var types = getWorkTypes_();
+  var requestedId = String(req.id || "").trim();
+  if (requestedId) {
+    var byId = findWorkType_(types, requestedId);
+    if (byId && byId.id === requestedId) {
+      if (_ctx) _ctx.includeWorkTypes = true;
+      return { workType: byId, duplicate: true };
+    }
+  }
+  var sameLabel = findWorkType_(types, label);
+  if (sameLabel) {
+    if (_ctx) _ctx.includeWorkTypes = true;
+    return { workType: sameLabel, duplicate: true };
+  }
+  var workType = {
+    id: requestedId || uid_("WT"),
+    label: label,
+    isSystem: false,
+    createdAt: new Date().toISOString()
+  };
+  types.push(workType);
+  persistCustomWorkTypes_(types);
+  return { workType: workType };
+}
+
+function ensureWorkTypesMeta_() {
+  if (!getMeta_("workTypes")) setMeta_("workTypes", JSON.stringify([]));
 }
 
 function saveWorkerRatesBatch_(req) {

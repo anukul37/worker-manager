@@ -69,6 +69,15 @@
     dirQuery: "",
     dirTeam: "",
     dirType: "",
+    jobType: "construction",
+    jobName: "",
+    jobLocation: "",
+    jobForeman: "",
+    jobBudget: "0",
+    jobHeadcount: "0",
+    jobDue: "",
+    jobTeam: "",
+    newWorkTypeName: "",
     bulkText: "",
     bulkTeamId: "",
     financeTab: "overview",
@@ -274,10 +283,30 @@
     }
   }
 
+  function workTypes() {
+    if (MockData.normalizeWorkTypes) {
+      return MockData.normalizeWorkTypes(state.data && state.data.workTypes, state.data && state.data.sites, state.data && state.data.teams);
+    }
+    return (state.data && state.data.workTypes) || [];
+  }
+
   function workTypeLabel(type) {
+    if (MockData.workTypeLabelOf) return MockData.workTypeLabelOf(workTypes(), type);
     if (type === "daily") return "รายวัน";
     if (type === "contract") return "งานเหมา";
-    return "ก่อสร้าง";
+    if (type === "construction" || !type) return "ก่อสร้าง";
+    return String(type);
+  }
+
+  function workTypeOptionsHtml(selected, includeAll, allLabel) {
+    const html = includeAll ? '<option value="">' + esc(allLabel || "ทุกประเภทงาน") + "</option>" : "";
+    return html + workTypes().map(function (row) {
+      return '<option value="' + esc(row.id) + '"' + (row.id === selected ? " selected" : "") + ">" + esc(row.label) + "</option>";
+    }).join("");
+  }
+
+  function usesConstructionPhases(type) {
+    return MockData.usesConstructionPhases ? MockData.usesConstructionPhases(type) : (type !== "daily" && type !== "contract");
   }
 
   function statusLabel(status) {
@@ -325,7 +354,7 @@
   function sitePhases(site) {
     if (!site) return [];
     if (site.phases && site.phases.length) return site.phases;
-    if (site.type === "construction") {
+    if (usesConstructionPhases(site.type)) {
       return DEFAULT_PHASES.map(function (name) { return { name: name, progress: 0, custom: false }; });
     }
     return [];
@@ -516,14 +545,15 @@
   }
 
   function laborByType() {
-    const map = { construction: 0, daily: 0, contract: 0 };
+    const map = {};
+    workTypes().forEach(function (row) { map[row.id] = 0; });
     state.data.attendance.forEach(function (a) {
       const team = teamById(a.teamId);
       const key = team ? team.workType : "daily";
       map[key] = (map[key] || 0) + (Number(a.wage) || 0);
     });
     state.data.contracts.forEach(function (c) {
-      map.contract += Number(c.paidAmount) || 0;
+      map.contract = (map.contract || 0) + (Number(c.paidAmount) || 0);
     });
     return map;
   }
@@ -547,11 +577,20 @@
     const donut = $("costDonut");
     const bars = $("siteBars");
     if (donut) {
+      const laborRows = workTypes().map(function (row) {
+        return { label: row.label, value: labor[row.id] || 0 };
+      });
+      Object.keys(labor).forEach(function (key) {
+        if (!laborRows.some(function (row) { return row.label === workTypeLabel(key); })) {
+          laborRows.push({ label: workTypeLabel(key), value: labor[key] || 0 });
+        }
+      });
+      const donutColors = ["#0F172A", "#D97706", "#059669", "#2563EB", "#7C3AED", "#DB2777", "#0F766E"];
       state.charts.push(new Chart(donut, {
         type: "doughnut",
         data: {
-          labels: ["งานเหมา", "ก่อสร้าง", "รายวัน"],
-          datasets: [{ data: [labor.contract, labor.construction, labor.daily], backgroundColor: ["#0F172A", "#D97706", "#059669"], borderWidth: 0 }]
+          labels: laborRows.map(function (row) { return row.label; }),
+          datasets: [{ data: laborRows.map(function (row) { return row.value; }), backgroundColor: laborRows.map(function (_, i) { return donutColors[i % donutColors.length]; }), borderWidth: 0 }]
         },
         options: { plugins: { legend: { position: "bottom", labels: { font: { family: "IBM Plex Sans Thai" } } } }, cutout: "62%", maintainAspectRatio: false }
       }));
@@ -686,7 +725,7 @@
   }
 
   function constructionHtml() {
-    const sites = state.data.sites.filter(function (s) { return s.type === "construction"; });
+    const sites = state.data.sites.filter(function (s) { return usesConstructionPhases(s.type); });
     if (!state.siteId && sites[0]) state.siteId = sites[0].id;
     const site = siteById(state.siteId) || sites[0];
     if (!site) return '<div class="card empty">ยังไม่มีไซต์ก่อสร้าง กดเพิ่มงานใหม่ได้ที่เมนูฐานข้อมูล</div>';
@@ -1507,14 +1546,16 @@
 
     const registryHtml =
       '<section class="grid two-col"><article class="card" id="jobForm"><div class="card-head"><h2>เพิ่มงาน / ไซต์ / สัญญาใหม่</h2></div><div class="form-grid">' +
-        '<div class="field"><label>ประเภทงาน</label><select id="jobType"><option value="construction">ก่อสร้าง</option><option value="daily">รายวัน</option><option value="contract">งานเหมา</option></select></div>' +
-        '<div class="field"><label>ชื่องาน</label><input id="jobName" placeholder="เช่น บ้านพักอาศัย บางนา"></div>' +
-        '<div class="field"><label>สถานที่</label><input id="jobLocation" placeholder="เขต / จังหวัด"></div>' +
-        '<div class="field"><label>โฟร์แมน / ผู้รับเหมา</label><input id="jobForeman"></div>' +
-        '<div class="field"><label>งบประมาณ / มูลค่าสัญญา</label><input id="jobBudget" type="number" min="0" value="0"></div>' +
-        '<div class="field"><label>จำนวนคน</label><input id="jobHeadcount" type="number" min="0" value="0"></div>' +
-        '<div class="field"><label>กำหนดส่งมอบ</label><input id="jobDue" type="date"></div>' +
-        '<div class="field"><label>ชื่อทีม</label><input id="jobTeam" placeholder="เว้นว่างได้ ระบบจะตั้งชื่อให้อัตโนมัติ"></div>' +
+        '<div class="field"><label>ประเภทงาน</label><select id="jobType">' + workTypeOptionsHtml(state.jobType || "construction") + "</select>" +
+          '<div class="work-type-add"><input id="newWorkTypeName" placeholder="เช่น งานซ่อม งานรีโนเวท" value="' + esc(state.newWorkTypeName) + '">' +
+          '<button class="btn sm" id="addWorkType" type="button">+ เพิ่มประเภท</button></div></div>' +
+        '<div class="field"><label>ชื่องาน</label><input id="jobName" placeholder="เช่น บ้านพักอาศัย บางนา" value="' + esc(state.jobName) + '"></div>' +
+        '<div class="field"><label>สถานที่</label><input id="jobLocation" placeholder="เขต / จังหวัด" value="' + esc(state.jobLocation) + '"></div>' +
+        '<div class="field"><label>โฟร์แมน / ผู้รับเหมา</label><input id="jobForeman" value="' + esc(state.jobForeman) + '"></div>' +
+        '<div class="field"><label>งบประมาณ / มูลค่าสัญญา</label><input id="jobBudget" type="number" min="0" value="' + esc(state.jobBudget || "0") + '"></div>' +
+        '<div class="field"><label>จำนวนคน</label><input id="jobHeadcount" type="number" min="0" value="' + esc(state.jobHeadcount || "0") + '"></div>' +
+        '<div class="field"><label>กำหนดส่งมอบ</label><input id="jobDue" type="date" value="' + esc(state.jobDue) + '"></div>' +
+        '<div class="field"><label>ชื่อทีม</label><input id="jobTeam" placeholder="เว้นว่างได้ ระบบจะตั้งชื่อให้อัตโนมัติ" value="' + esc(state.jobTeam) + '"></div>' +
       '</div><div class="actions" style="margin-top:12px"><button class="btn primary" id="saveJob" type="button">บันทึกงานใหม่</button></div></article>' +
       '<article class="card" id="workerForm"><div class="card-head"><h2>เพิ่มคนงานทีละคน</h2></div><div class="form-grid">' +
         '<div class="field"><label>รหัส</label><input value="สร้างอัตโนมัติเมื่อบันทึก" disabled></div>' +
@@ -1535,7 +1576,7 @@
       '<section class="card"><div class="card-head"><h2>ทะเบียนคนงาน</h2><span class="note num">' + dir.length + " คน</span></div>" +
         '<div class="dir-filters"><input class="search" id="dirQuery" placeholder="ค้นหาชื่อ รหัส หรือตำแหน่ง" value="' + esc(state.dirQuery) + '">' +
         '<select class="control" id="dirTeam"><option value="">ทุกทีม</option>' + teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.dirTeam ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select>" +
-        '<select class="control" id="dirType"><option value="">ทุกประเภทงาน</option><option value="construction"' + (state.dirType === "construction" ? " selected" : "") + '>ก่อสร้าง</option><option value="daily"' + (state.dirType === "daily" ? " selected" : "") + '>รายวัน</option><option value="contract"' + (state.dirType === "contract" ? " selected" : "") + ">งานเหมา</option></select></div>" +
+        '<select class="control" id="dirType">' + workTypeOptionsHtml(state.dirType, true, "ทุกประเภทงาน") + "</select></div>" +
         '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ตำแหน่ง</th><th>ทีม</th><th>ค่าแรง</th><th>ย้ายทีม / แก้ค่าแรง</th></tr></thead><tbody>' +
           dir.slice(0, 80).map(function (w) {
             const team = teamById(w.teamId);
@@ -1735,11 +1776,7 @@
         '<select class="control" id="planSite"><option value="">ไซต์งานทั้งหมด</option>' +
           state.data.sites.map(function (s) { return '<option value="' + s.id + '"' + (s.id === state.planSite ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") +
         "</select>" +
-        '<select class="control" id="planType"><option value="">ทุกประเภท</option>' +
-          '<option value="construction"' + (state.planType === "construction" ? " selected" : "") + ">ก่อสร้าง</option>" +
-          '<option value="daily"' + (state.planType === "daily" ? " selected" : "") + ">รายวัน</option>" +
-          '<option value="contract"' + (state.planType === "contract" ? " selected" : "") + ">เหมา</option>" +
-        "</select>" +
+        '<select class="control" id="planType">' + workTypeOptionsHtml(state.planType, true, "ทุกประเภท") + "</select>" +
         '<label class="toggle"><input id="planDelayedOnly" type="checkbox"' + (state.planDelayedOnly ? " checked" : "") + "> เฉพาะติดปัญหา / เลื่อน</label>" +
       "</div></section>" +
       '<section class="grid kpi-grid">' +
@@ -2704,7 +2741,32 @@
     });
   }
 
+  function captureJobDraft() {
+    if ($("jobType")) state.jobType = $("jobType").value || "construction";
+    if ($("jobName")) state.jobName = $("jobName").value;
+    if ($("jobLocation")) state.jobLocation = $("jobLocation").value;
+    if ($("jobForeman")) state.jobForeman = $("jobForeman").value;
+    if ($("jobBudget")) state.jobBudget = $("jobBudget").value;
+    if ($("jobHeadcount")) state.jobHeadcount = $("jobHeadcount").value;
+    if ($("jobDue")) state.jobDue = $("jobDue").value;
+    if ($("jobTeam")) state.jobTeam = $("jobTeam").value;
+    if ($("newWorkTypeName")) state.newWorkTypeName = $("newWorkTypeName").value;
+  }
+
+  function clearJobDraft() {
+    state.jobType = "construction";
+    state.jobName = "";
+    state.jobLocation = "";
+    state.jobForeman = "";
+    state.jobBudget = "0";
+    state.jobHeadcount = "0";
+    state.jobDue = "";
+    state.jobTeam = "";
+    state.newWorkTypeName = "";
+  }
+
   function captureSetupDrafts() {
+    captureJobDraft();
     if ($("otMode")) state.otDraft = readOtDraftFromForm();
     $("view").querySelectorAll("[data-rate-draft]").forEach(function (input) {
       const id = input.getAttribute("data-rate-draft");
@@ -2800,7 +2862,45 @@
         render();
       }).catch(function () {});
     });
+    ["jobType", "jobName", "jobLocation", "jobForeman", "jobBudget", "jobHeadcount", "jobDue", "jobTeam", "newWorkTypeName"].forEach(function (id) {
+      if (!$(id)) return;
+      $(id).addEventListener("input", captureJobDraft);
+      $(id).addEventListener("change", captureJobDraft);
+    });
+    if ($("newWorkTypeName")) $("newWorkTypeName").addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        if ($("addWorkType")) $("addWorkType").click();
+      }
+    });
+    if ($("addWorkType")) $("addWorkType").addEventListener("click", function () {
+      captureJobDraft();
+      const label = MockData.normalizeWorkTypeLabel
+        ? MockData.normalizeWorkTypeLabel(state.newWorkTypeName)
+        : String(state.newWorkTypeName || "").trim();
+      if (!label) return toast("กรุณาใส่ชื่อประเภทงาน", true, true);
+      const existing = MockData.findWorkType ? MockData.findWorkType(workTypes(), label) : null;
+      if (existing) {
+        state.jobType = existing.id;
+        state.newWorkTypeName = "";
+        toast("มีประเภทงานนี้อยู่แล้ว · เลือก \"" + existing.label + "\" ให้แล้ว");
+        state.preserveScroll = true;
+        render();
+        return;
+      }
+      runSave(this, function () {
+        return API.mutate("saveWorkType", { label: label });
+      }, "บันทึกสำเร็จ ✓ เพิ่มประเภทงาน " + label, function (result) {
+        state.data = result.data;
+        const created = result.result && result.result.workType;
+        if (created && created.id) state.jobType = created.id;
+        state.newWorkTypeName = "";
+        state.preserveScroll = true;
+        render();
+      }).catch(function () {});
+    });
     if ($("saveJob")) $("saveJob").addEventListener("click", function () {
+      captureJobDraft();
       const name = $("jobName").value.trim();
       if (!name) return toast("กรุณาใส่ชื่องาน", true, true);
       runSave(this, function () {
@@ -2814,7 +2914,12 @@
           dueDate: $("jobDue").value,
           teamName: $("jobTeam").value.trim()
         });
-      }, "บันทึกสำเร็จ ✓ เพิ่มงาน " + name).catch(function () {});
+      }, "บันทึกสำเร็จ ✓ เพิ่มงาน " + name, function (result) {
+        state.data = result.data;
+        clearJobDraft();
+        state.preserveScroll = true;
+        render();
+      }).catch(function () {});
     });
     if ($("saveWorker")) $("saveWorker").addEventListener("click", function () {
       const name = $("wkName").value.trim();

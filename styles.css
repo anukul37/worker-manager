@@ -444,6 +444,14 @@ tr:last-child td { border-bottom: 0; }
   align-items: center;
 }
 .quick-cat input { flex: 1; }
+.work-type-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.work-type-add input { flex: 1; min-width: 0; }
+.work-type-add .btn { flex-shrink: 0; white-space: nowrap; }
 .amount-in { color: #0f766e; font-weight: 700; }
 .amount-out { color: #ea580c; font-weight: 700; }
 .status.received, .status.settled-in { background: #ccfbf1; color: #0f766e; }
@@ -1125,6 +1133,8 @@ tr:last-child td { border-bottom: 0; }
   .dir-filters { grid-template-columns: 1fr; }
   .worker-edit { flex-wrap: wrap; }
   .worker-edit select.control { width: 100%; max-width: none; }
+  .work-type-add { flex-wrap: wrap; }
+  .work-type-add .btn { width: 100%; }
 }
 
 @media (max-width: 390px) {
