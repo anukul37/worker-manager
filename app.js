@@ -860,12 +860,15 @@
   }
 
   function financeToolbar() {
-    return '<section class="card"><div class="subtabs">' +
-      [["overview", "ภาพรวม"], ["ledger", "รายการทั้งหมด"], ["new", "+ บันทึกใหม่"], ["categories", "หมวดหมู่"]].map(function (t) {
-        return '<button class="btn sm' + (state.financeTab === t[0] ? " on" : "") + '" data-fin-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
-      }).join("") +
-      '<button class="btn sm" id="exportFinanceCsv" type="button">ส่งออก CSV</button>' +
-      '<button class="btn sm" id="syncAutoTx" type="button">ดึงยอดซ้ำจากงานเดิม</button>' +
+    return '<section class="card"><div class="subtabs finance-tabs">' +
+      '<div class="finance-tab-actions">' +
+        [["overview", "ภาพรวม"], ["ledger", "รายการทั้งหมด"], ["categories", "หมวดหมู่"]].map(function (t) {
+          return '<button class="btn sm' + (state.financeTab === t[0] ? " on" : "") + '" data-fin-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
+        }).join("") +
+        '<button class="btn sm" id="exportFinanceCsv" type="button">ส่งออก CSV</button>' +
+        '<button class="btn sm" id="syncAutoTx" type="button">ดึงยอดซ้ำจากงานเดิม</button>' +
+      "</div>" +
+      '<button class="btn finance-new-btn' + (state.financeTab === "new" ? " on" : "") + '" data-fin-tab="new" type="button">+ บันทึกใหม่</button>' +
       "</div></section>";
   }
 
