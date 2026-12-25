@@ -810,7 +810,8 @@
       ["CAT-EX-05", "ค่าเครื่องจักร / ขนส่ง", "expense", false, 5],
       ["CAT-EX-06", "ค่าดำเนินการหน้างาน", "expense", false, 6],
       ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, 7],
-      ["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, 8]
+      ["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, 8],
+      ["CAT-EX-09", "จ่ายค่าแรง", "expense", true, 9]
     ];
     return rows.map(function (r) {
       return { id: r[0], name: r[1], type: r[2], isSystem: r[3], active: true, sortOrder: r[4], createdAt: now };
@@ -865,32 +866,6 @@
     pushTx({ id: "TX-2008", date: yesterday, siteId: "S-02", type: "expense", category: "ค่าดำเนินการหน้างาน", title: "ค่าอาหารกลางวันทีมฉาบ", counterparty: "ร้านข้าวตามสั่ง", accountId: "ACC-02", amount: 1450, status: "settled" });
     pushTx({ id: "TX-2009", date: today, siteId: "S-01", type: "expense", category: "วัสดุก่อสร้าง", title: "สีรองพื้นและอุปกรณ์ทาสี", counterparty: "ร้านสีบางนา", accountId: "ACC-03", amount: 9200, status: "pending" });
 
-    const wageMap = {};
-    attendance.forEach(function (a) {
-      const key = a.date + ":" + a.teamId;
-      wageMap[key] = (wageMap[key] || 0) + (Number(a.wage) || 0);
-    });
-    Object.keys(wageMap).forEach(function (key, idx) {
-      const amount = wageMap[key];
-      if (!amount) return;
-      const parts = key.split(":");
-      const team = teams.find(function (t) { return t.id === parts[1]; });
-      pushTx({
-        id: "TX-W-" + idx,
-        date: parts[0],
-        siteId: team ? team.siteId : "",
-        type: "expense",
-        category: "ค่าแรงรายวัน / OT",
-        title: "ค่าแรงทีม " + (team ? team.name : parts[1]) + " วันที่ " + parts[0],
-        amount: amount,
-        status: "settled",
-        source: "auto_wage",
-        refType: "wage",
-        refId: key,
-        accountId: "ACC-02"
-      });
-    });
-
     advances.forEach(function (adv) {
       if (adv.status === "rejected") return;
       const worker = workers.find(function (w) { return w.id === adv.workerId; });
@@ -930,26 +905,6 @@
         refType: "milestone",
         refId: ms.id,
         accountId: "ACC-01"
-      });
-    });
-
-    (bonuses || []).forEach(function (bonus) {
-      const worker = workers.find(function (w) { return w.id === bonus.workerId; });
-      pushTx({
-        id: "TX-" + bonus.id,
-        date: bonus.date,
-        siteId: bonus.siteId || "",
-        type: "expense",
-        category: "เงินเพิ่มพิเศษ",
-        title: "เงินเพิ่ม " + (worker ? worker.name : bonus.workerId) + " · " + bonusCategoryLabel(bonus.category),
-        counterparty: worker ? worker.name : "",
-        amount: Number(bonus.amount) || 0,
-        status: "settled",
-        source: "auto_bonus",
-        refType: "bonus",
-        refId: bonus.id,
-        accountId: "ACC-02",
-        note: bonus.reason || ""
       });
     });
 

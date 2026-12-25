@@ -208,6 +208,7 @@
     data.confirmations = data.confirmations || {};
     data.transactions = data.transactions || [];
     data.categories = data.categories && data.categories.length ? data.categories : (global.MockData.defaultCategories ? global.MockData.defaultCategories() : []);
+    ensureSystemCategories(data);
     data.accounts = data.accounts && data.accounts.length ? data.accounts : (global.MockData.defaultAccounts ? global.MockData.defaultAccounts() : []);
     data.dailyPlans = data.dailyPlans || [];
     data.payrollPayouts = (data.payrollPayouts || []).map(normalizePayrollPayout);
@@ -232,8 +233,9 @@
             if (!parsed.otSettings) shaped.otSettings = seed.otSettings || global.MockData.defaultOtSettings();
             if (!parsed.workTypes) shaped.workTypes = workTypesOf(shaped);
             if (!parsed.payrollPayouts) shaped.payrollPayouts = seed.payrollPayouts || [];
-            saveDemo(shaped);
           }
+          syncAutoTransactionsLocal(shaped);
+          saveDemo(shaped);
           return shaped;
         }
       }
@@ -241,6 +243,7 @@
       console.warn("demo load failed", err);
     }
     const seed = ensureShape(global.MockData.createSeed());
+    syncAutoTransactionsLocal(seed);
     saveDemo(seed);
     return seed;
   }
@@ -414,10 +417,131 @@
     });
   }
 
+  function isLaborAccrualTx(tx) {
+    if (!tx) return false;
+    return tx.source === "auto_wage" || tx.source === "auto_bonus" || tx.refType === "wage" || tx.refType === "bonus";
+  }
+
   function financeExpenseTotal(data) {
     return (data.transactions || []).filter(function (t) {
-      return t.type === "expense" && t.status !== "pending";
+      return t.type === "expense" && t.status !== "pending" && !isLaborAccrualTx(t);
     }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+  }
+
+  function ensureSystemCategories(data) {
+    data.categories = data.categories || [];
+    const defaults = global.MockData.defaultCategories ? global.MockData.defaultCategories() : [];
+    defaults.forEach(function (cat) {
+      const exists = data.categories.some(function (row) {
+        return String(row.id) === String(cat.id) || (String(row.name) === String(cat.name) && String(row.type) === String(cat.type));
+      });
+      if (!exists) data.categories.push(cat);
+    });
+  }
+
+  function payrollFinanceRefId(payoutId, siteId) {
+    return String(payoutId) + ":" + (siteId || "_");
+  }
+
+  function payrollItemSiteId(data, item) {
+    const worker = workerById(data, item && item.workerId);
+    const teamId = (worker && worker.teamId) || (item && item.teamId) || "";
+    const team = teamId ? teamById(data, teamId) : null;
+    return team ? (team.siteId || "") : "";
+  }
+
+  function payrollPayoutFinanceSpecs(data, payout) {
+    const groups = {};
+    payoutItemsOf(payout).forEach(function (item) {
+      const siteId = payrollItemSiteId(data, item);
+      const key = siteId || "_";
+      if (!groups[key]) groups[key] = { siteId: siteId, amount: 0, names: [], teams: [] };
+      groups[key].amount += Number(item.net) || 0;
+      const worker = workerById(data, item.workerId);
+      const name = item.workerName || (worker ? worker.name : item.workerId);
+      if (name && groups[key].names.indexOf(name) < 0) groups[key].names.push(name);
+      const team = worker ? teamById(data, worker.teamId) : (item.teamId ? teamById(data, item.teamId) : null);
+      if (team && team.name && groups[key].teams.indexOf(team.name) < 0) groups[key].teams.push(team.name);
+    });
+    const keys = Object.keys(groups);
+    if (!keys.length && Number(payout.totalAmount) > 0) {
+      keys.push("_");
+      groups._ = { siteId: "", amount: Number(payout.totalAmount) || 0, names: [], teams: [] };
+    }
+    return keys.map(function (key) {
+      const group = groups[key];
+      const names = group.names;
+      const title = names.length === 1
+        ? "จ่ายค่าแรง " + names[0]
+        : ("จ่ายค่าแรง " + (names.length || payout.workerCount || 0) + " คน");
+      const noteParts = [];
+      if (payout.periodStart && payout.periodEnd) noteParts.push("รอบ " + payout.periodStart + " ถึง " + payout.periodEnd);
+      if (group.teams.length) noteParts.push(group.teams.join(", "));
+      if (payout.note) noteParts.push(payout.note);
+      return {
+        date: payout.paidAt || todayIso(),
+        siteId: group.siteId || "",
+        type: "expense",
+        category: "จ่ายค่าแรง",
+        title: title,
+        counterparty: names.join(", "),
+        amount: group.amount,
+        status: "settled",
+        source: "auto_payroll",
+        refType: "payroll",
+        refId: payrollFinanceRefId(payout.id, group.siteId),
+        accountId: payout.accountId || "ACC-02",
+        slipUrl: payout.slipPhoto || payout.slipUrl || "",
+        slipId: payout.slipId || "",
+        note: noteParts.join(" · ")
+      };
+    }).filter(function (spec) { return spec.amount > 0; });
+  }
+
+  function removePayrollFinanceRows(data, payoutId) {
+    (data.transactions || []).slice().forEach(function (tx) {
+      if (tx.refType !== "payroll") return;
+      const refId = String(tx.refId || "");
+      if (refId === String(payoutId) || refId.indexOf(String(payoutId) + ":") === 0) {
+        upsertAutoTx(data, { refType: "payroll", refId: tx.refId, remove: true });
+      }
+    });
+  }
+
+  function syncPayrollPayoutTransactions(data) {
+    const keep = {};
+    (data.payrollPayouts || []).forEach(function (raw) {
+      const payout = normalizePayrollPayout(raw);
+      if (payout.status === "voided") {
+        removePayrollFinanceRows(data, payout.id);
+        return;
+      }
+      const specs = payrollPayoutFinanceSpecs(data, payout);
+      specs.forEach(function (spec) {
+        keep[spec.refId] = true;
+        upsertAutoTx(data, spec);
+      });
+      (data.transactions || []).slice().forEach(function (tx) {
+        if (tx.refType !== "payroll") return;
+        const refId = String(tx.refId || "");
+        const belongs = refId === String(payout.id) || refId.indexOf(String(payout.id) + ":") === 0;
+        if (belongs && !keep[refId]) upsertAutoTx(data, { refType: "payroll", refId: tx.refId, remove: true });
+      });
+    });
+    (data.transactions || []).slice().forEach(function (tx) {
+      if (tx.refType !== "payroll" && tx.source !== "auto_payroll") return;
+      const payoutId = String(tx.refId || "").split(":")[0];
+      const payout = (data.payrollPayouts || []).find(function (row) { return String(row.id) === payoutId; });
+      if (!payout || payout.status === "voided" || !keep[tx.refId]) {
+        upsertAutoTx(data, { refType: tx.refType || "payroll", refId: tx.refId, remove: true });
+      }
+    });
+  }
+
+  function purgeLaborAccrualTransactions(data) {
+    data.transactions = (data.transactions || []).filter(function (tx) {
+      return !isLaborAccrualTx(tx);
+    });
   }
 
   function recomputeAttendanceWages(data, workerIds) {
@@ -527,39 +651,16 @@
 
   function syncAutoTransactionsLocal(data) {
     const settings = otSettingsOf(data);
-    if (settings.autoSyncFinance === false) return { synced: false, skipped: true };
-    const wageMap = {};
-    (data.attendance || []).forEach(function (a) {
-      const key = a.date + ":" + a.teamId;
-      wageMap[key] = (wageMap[key] || 0) + (Number(a.wage) || 0);
-    });
-    const keepWage = {};
-    Object.keys(wageMap).forEach(function (key) {
-      const amount = wageMap[key];
-      const parts = key.split(":");
-      const team = teamById(data, parts[1]);
-      if (!amount) {
-        upsertAutoTx(data, { refType: "wage", refId: key, remove: true });
-        return;
-      }
-      keepWage[key] = true;
-      upsertAutoTx(data, {
-        date: parts[0],
-        siteId: team ? team.siteId : "",
-        type: "expense",
-        category: "ค่าแรงรายวัน / OT",
-        title: "ค่าแรงทีม " + (team ? team.name : parts[1]) + " วันที่ " + parts[0],
-        amount: amount,
-        status: "settled",
-        source: "auto_wage",
-        refType: "wage",
-        refId: key,
-        accountId: "ACC-02"
+    ensureSystemCategories(data);
+    purgeLaborAccrualTransactions(data);
+    if (settings.autoSyncFinance === false) {
+      (data.transactions || []).slice().forEach(function (tx) {
+        if (tx.refType === "payroll" || tx.source === "auto_payroll") {
+          upsertAutoTx(data, { refType: tx.refType || "payroll", refId: tx.refId, remove: true });
+        }
       });
-    });
-    (data.transactions || []).slice().forEach(function (t) {
-      if (t.refType === "wage" && !keepWage[t.refId]) upsertAutoTx(data, { refType: "wage", refId: t.refId, remove: true });
-    });
+      return { synced: false, skipped: true };
+    }
 
     (data.advances || []).forEach(function (adv) {
       if (adv.status === "rejected") {
@@ -625,31 +726,7 @@
       });
     });
 
-    const keepBonus = {};
-    (data.bonuses || []).forEach(function (bonus) {
-      keepBonus[bonus.id] = true;
-      const worker = workerById(data, bonus.workerId);
-      const team = worker ? teamById(data, worker.teamId) : null;
-      const catLabel = global.MockData.bonusCategoryLabel ? global.MockData.bonusCategoryLabel(bonus.category) : bonus.category;
-      upsertAutoTx(data, {
-        date: bonus.date || todayIso(),
-        siteId: bonus.siteId || (team ? team.siteId : ""),
-        type: "expense",
-        category: "เงินเพิ่มพิเศษ",
-        title: "เงินเพิ่ม " + (worker ? worker.name : bonus.workerId) + " · " + catLabel,
-        counterparty: worker ? worker.name : "",
-        amount: Number(bonus.amount) || 0,
-        status: "settled",
-        source: "auto_bonus",
-        refType: "bonus",
-        refId: bonus.id,
-        accountId: "ACC-02",
-        note: bonus.reason || ""
-      });
-    });
-    (data.transactions || []).slice().forEach(function (t) {
-      if (t.refType === "bonus" && !keepBonus[t.refId]) upsertAutoTx(data, { refType: "bonus", refId: t.refId, remove: true });
-    });
+    syncPayrollPayoutTransactions(data);
     return { synced: true };
   }
 
@@ -1281,6 +1358,7 @@
       if (!paidAt) throw new Error("กรุณาเลือกวันที่จ่าย");
       data.payrollPayouts = data.payrollPayouts || [];
       if (payload.id && data.payrollPayouts.some(function (p) { return p.id === payload.id; })) {
+        syncAutoTransactionsLocal(data);
         return { payout: data.payrollPayouts.find(function (p) { return p.id === payload.id; }), id: payload.id };
       }
       const workerIds = (payload.workerIds || []).map(String).filter(Boolean);
@@ -1326,13 +1404,17 @@
         voidedAt: ""
       });
       data.payrollPayouts.unshift(payout);
+      syncAutoTransactionsLocal(data);
       return { payout: payout, id: payout.id };
     }
 
     if (action === "voidPayrollPayout") {
       const payout = (data.payrollPayouts || []).find(function (p) { return p.id === payload.id; });
       if (!payout) throw new Error("ไม่พบรายการจ่ายค่าแรง");
-      if (payout.status === "voided") return { payout: payout, id: payout.id };
+      if (payout.status === "voided") {
+        syncAutoTransactionsLocal(data);
+        return { payout: payout, id: payout.id };
+      }
       payoutItemsOf(payout).forEach(function (item) {
         (item.advances || []).forEach(function (ref) {
           const adv = (data.advances || []).find(function (a) { return a.id === ref.id; });
@@ -1344,6 +1426,7 @@
       payout.status = "voided";
       payout.voidedAt = now;
       payout.updatedAt = now;
+      syncAutoTransactionsLocal(data);
       return { payout: payout, id: payout.id };
     }
 
@@ -1456,6 +1539,7 @@
     data = data || {};
     data.transactions = data.transactions || [];
     data.categories = data.categories || [];
+    ensureSystemCategories(data);
     data.accounts = data.accounts || [];
     data.sites = (data.sites || []).map(normalizeSite);
     data.workers = data.workers || [];
@@ -1753,6 +1837,7 @@
     workerPayrollView: workerPayrollView,
     isPayrollDateSettled: isPayrollDateSettled,
     financeExpenseTotal: financeExpenseTotal,
+    isLaborAccrualTx: isLaborAccrualTx,
     todayIso: todayIso,
     defaultPhases: defaultPhases,
     workTypesOf: workTypesOf,

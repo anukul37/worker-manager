@@ -81,7 +81,8 @@ function sample() {
 const data = sample();
 API.applyLocal(data, "syncAutoTransactions", {});
 const financeBefore = API.financeExpenseTotal(data);
-assert(financeBefore > 0, "auto finance sync should record wage, bonus, and advance expenses");
+assert(almostEqual(financeBefore, 100), "auto finance sync should record approved advances as cash out, not unpaid wages or bonuses");
+assert(!data.transactions.some(function (t) { return t.refType === "wage" || t.refType === "bonus" || t.source === "auto_wage" || t.source === "auto_bonus"; }), "unpaid attendance wages and bonuses must not appear as finance expenses");
 
 const w1 = data.workers[0];
 const firstHalf = API.workerPayrollView(data, w1, "2026-12-01", "2026-12-15");
@@ -126,14 +127,21 @@ try {
 assert(doublePayFailed, "paying an already settled range must not create a second payout");
 
 const financeAfterPay = API.financeExpenseTotal(data);
-assert(almostEqual(financeAfterPay, financeBefore), "recording a payroll payout must not change finance expense totals");
-assert(!data.transactions.some(function (t) { return t.refType === "payroll" || t.source === "auto_payroll"; }), "payouts must not create extra finance ledger rows");
+assert(almostEqual(financeAfterPay, 550), "after payout, finance cash out should be advance 100 + net payout 450");
+const payoutTx = data.transactions.find(function (t) { return t.refType === "payroll" && String(t.refId).indexOf("PP-1") === 0; });
+assert(payoutTx, "payouts must create a finance ledger row");
+assert(payoutTx.source === "auto_payroll", "payout finance rows should be sourced from payroll");
+assert(almostEqual(payoutTx.amount, 450), "payout finance amount should be the net cash paid");
+assert(payoutTx.accountId === "ACC-02", "payout finance row should keep the payout account");
+assert(String(payoutTx.title).indexOf("สมชาย") >= 0, "payout finance row should show the worker");
 
 const voided = API.applyLocal(data, "voidPayrollPayout", { id: "PP-1" });
 assert(voided.payout.status === "voided", "voidPayrollPayout should mark the payout as voided");
 assert(data.advances[0].status === "approved", "voiding a payout should restore deducted advances");
 const afterVoid = API.workerPayrollView(data, w1, "2026-12-01", "2026-12-15");
 assert(almostEqual(afterVoid.remain, 450), "voiding should restore the unpaid remainder for that range");
+assert(!data.transactions.some(function (t) { return t.refType === "payroll" && String(t.refId).indexOf("PP-1") === 0; }), "voiding a payout should remove its finance ledger row");
+assert(almostEqual(API.financeExpenseTotal(data), 100), "voiding a payout should leave only the advance cash out");
 
 const bulk = API.applyLocal(data, "savePayrollPayout", {
   id: "PP-2",
@@ -145,7 +153,7 @@ const bulk = API.applyLocal(data, "savePayrollPayout", {
 });
 assert(bulk.payout.workerCount === 2, "bulk payout should settle every worker who still has a positive remainder");
 assert(almostEqual(API.workerPayrollView(data, data.workers[1], "2026-12-01", "2026-12-31").remain, 0), "second worker remainder should be 0 after bulk pay");
-assert(almostEqual(API.financeExpenseTotal(data), financeBefore), "bulk payout must still leave finance totals unchanged");
+assert(almostEqual(API.financeExpenseTotal(data), 1450), "bulk payout cash out should equal earned wages and bonus: 500+500+400+50");
 
 const delta = API.applyDelta(sample(), {
   upsert: { payrollPayouts: [{ id: "PP-DELTA", paidAt: "2026-12-25", periodStart: "2026-12-01", periodEnd: "2026-12-15", totalAmount: 450, status: "paid", items: [{ workerId: "W-001", net: 450 }] }] }
@@ -178,6 +186,9 @@ assert(delta.payrollPayouts[0].id === "PP-DELTA", "delta upsert should prepend p
   assert(gas.indexOf('if (action === "voidPayrollPayout") return voidPayrollPayout_(req);') >= 0, "Apps Script should dispatch voidPayrollPayout");
   assert(gas.indexOf("PayrollPayouts:") >= 0, "Apps Script should declare the PayrollPayouts sheet");
   assert(gas.indexOf("function savePayrollPayout_(req)") >= 0, "Apps Script should implement savePayrollPayout_");
+  assert(gas.indexOf("function upsertPayrollPayoutTransactions_(payoutId)") >= 0, "Apps Script should write payroll payouts into finance");
+  assert(gas.indexOf('source: "auto_payroll"') >= 0, "Apps Script payroll finance rows should use auto_payroll");
+  assert(gas.indexOf("purgeLaborAccrualTransactions_") >= 0, "Apps Script should purge leftover attendance and bonus accrual rows");
 
   console.log("payrollPayout tests passed:", passed);
 })().catch(function (err) {
