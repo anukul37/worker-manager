@@ -17,6 +17,10 @@
  * ล็อก API ภายหลัง: Project Settings → Script Properties
  * เพิ่มคีย์ API_TOKEN แล้วใส่ค่าเดียวกันในหน้าตั้งค่าของแอป
  * ถ้ายังไม่ตั้ง API_TOKEN ระบบจะเปิดให้เรียกได้ เพื่อให้ติดตั้งครั้งแรกง่าย
+ *
+ * คำสั่งเขียนข้อมูลคืนค่าแบบ delta เป็นค่าเริ่มต้น:
+ *   { ok: true, mode: "delta", action, result, patch }
+ * ส่ง full: true หากต้องการชุดข้อมูลครบทั้งก้อนในฟิลด์ data
  */
 
 var TZ = "Asia/Bangkok";
@@ -40,6 +44,90 @@ var SHEETS = {
   DailyPlans: ["id", "date", "siteId", "teamId", "phase", "shift", "taskTitle", "targetNote", "plannedWorkers", "materials", "status", "blockerNote", "createdAt", "updatedAt"],
   Meta: ["key", "value"]
 };
+
+var COLLECTION_SHEETS = {
+  sites: "Sites",
+  teams: "Teams",
+  workers: "Workers",
+  attendance: "Attendance",
+  contracts: "Contracts",
+  milestones: "Milestones",
+  variations: "Variations",
+  progressLogs: "ProgressLogs",
+  advances: "Advances",
+  teamLogs: "TeamLogs",
+  transactions: "Transactions",
+  categories: "Categories",
+  accounts: "Accounts",
+  dailyPlans: "DailyPlans"
+};
+
+var _ctx = null;
+
+function beginRequest_() {
+  _ctx = {
+    ss: null,
+    sheets: {},
+    tables: {},
+    raw: {},
+    dirty: { upsert: {}, remove: {}, all: {}, replace: {} },
+    includeNextWorkerSeq: false,
+    includeConfirmations: false,
+    txState: null,
+    financeMaps: null
+  };
+}
+
+function endRequest_() {
+  _ctx = null;
+}
+
+function ss_() {
+  if (_ctx && _ctx.ss) return _ctx.ss;
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (_ctx) {
+    _ctx.ss = ss;
+    ss.getSheets().forEach(function (sheet) {
+      _ctx.sheets[sheet.getName()] = sheet;
+    });
+  }
+  return ss;
+}
+
+function touch_(collection, id) {
+  if (!_ctx || !collection) return;
+  if (id == null || id === "") {
+    _ctx.dirty.all[collection] = true;
+    return;
+  }
+  if (!_ctx.dirty.upsert[collection]) _ctx.dirty.upsert[collection] = {};
+  _ctx.dirty.upsert[collection][String(id)] = true;
+}
+
+function touchAll_(collection) {
+  if (!_ctx || !collection) return;
+  _ctx.dirty.all[collection] = true;
+}
+
+function touchRemove_(collection, id) {
+  if (!_ctx || !collection || id == null || id === "") return;
+  if (!_ctx.dirty.remove[collection]) _ctx.dirty.remove[collection] = {};
+  _ctx.dirty.remove[collection][String(id)] = true;
+  if (_ctx.dirty.upsert[collection]) delete _ctx.dirty.upsert[collection][String(id)];
+}
+
+function touchReplace_(collection) {
+  if (!_ctx || !collection) return;
+  _ctx.dirty.replace[collection] = true;
+}
+
+function invalidateSheet_(name) {
+  if (!_ctx) return;
+  delete _ctx.tables[name];
+  delete _ctx.raw[name];
+  if (name === "Transactions") _ctx.txState = null;
+  _ctx.financeMaps = null;
+}
 
 function setupDatabase() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -89,9 +177,11 @@ function seedFinanceDefaults_() {
 
 function seedSampleData() {
   setupDatabase();
+  beginRequest_();
   var workers = readSheet_("Workers");
   if (workers.length) {
     SpreadsheetApp.getActiveSpreadsheet().toast("มีข้อมูลคนงานอยู่แล้ว จึงไม่เขียนทับ", "ChangThai Workforce", 6);
+    endRequest_();
     return { ok: true, skipped: true };
   }
   var lock = LockService.getScriptLock();
@@ -201,6 +291,7 @@ function seedSampleData() {
     return { ok: true };
   } finally {
     lock.releaseLock();
+    endRequest_();
   }
 }
 
@@ -294,18 +385,33 @@ function handleRequest_(req) {
     if (action === "ping") {
       return json_({ ok: true, mode: "live", message: "เชื่อมต่อ Google Sheets สำเร็จ", time: new Date().toISOString() });
     }
+    beginRequest_();
     if (action === "getAllData") {
-      return json_({ ok: true, data: getAllData_() });
+      var all = getAllData_();
+      endRequest_();
+      return json_({ ok: true, data: all });
     }
     var lock = LockService.getScriptLock();
     lock.waitLock(30000);
+    var result;
+    var patch;
+    var fullData = null;
     try {
-      var result = dispatchWrite_(action, req);
-      return json_({ ok: true, result: result, data: getAllData_() });
+      result = dispatchWrite_(action, req);
+      flushTransactions_();
+      patch = buildPatch_(action, result);
+      if (req.full === true || req.full === "true") {
+        fullData = getAllData_();
+      }
     } finally {
       lock.releaseLock();
     }
+    var out = { ok: true, mode: "delta", action: action, result: result, patch: patch };
+    if (fullData) out.data = fullData;
+    endRequest_();
+    return json_(out);
   } catch (err) {
+    endRequest_();
     return json_({ ok: false, error: String(err && err.message ? err.message : err) });
   }
 }
@@ -342,99 +448,204 @@ function dispatchWrite_(action, req) {
   throw new Error("ไม่รู้จักคำสั่ง " + action);
 }
 
+function cloneRow_(r) {
+  var o = {};
+  Object.keys(r || {}).forEach(function (k) { o[k] = r[k]; });
+  return o;
+}
+
+function mapSite_(r) {
+  r = cloneRow_(r);
+  r.budget = num_(r.budget);
+  r.headcount = num_(r.headcount);
+  r.progress = num_(r.progress);
+  r.phases = normalizePhases_(r.phasesJson, r.type, r.progress);
+  delete r.phasesJson;
+  return r;
+}
+
+function mapTeam_(r) {
+  r = cloneRow_(r);
+  r.headcount = num_(r.headcount);
+  return r;
+}
+
+function mapWorker_(r) {
+  r = cloneRow_(r);
+  r.dailyRate = num_(r.dailyRate);
+  r.active = String(r.active) !== "false";
+  return r;
+}
+
+function mapAttendance_(r) {
+  r = cloneRow_(r);
+  r.otHours = num_(r.otHours);
+  r.wage = num_(r.wage);
+  r.date = dateOnly_(r.date);
+  return r;
+}
+
+function mapContract_(r) {
+  r = cloneRow_(r);
+  r.totalValue = num_(r.totalValue);
+  r.retentionPct = num_(r.retentionPct);
+  r.paidAmount = num_(r.paidAmount);
+  r.progress = num_(r.progress);
+  r.dueDate = dateOnly_(r.dueDate);
+  return r;
+}
+
+function mapMilestone_(r) {
+  r = cloneRow_(r);
+  r.amount = num_(r.amount);
+  r.dueDate = dateOnly_(r.dueDate);
+  r.paidAt = dateOnly_(r.paidAt);
+  return r;
+}
+
+function mapVariation_(r) {
+  r = cloneRow_(r);
+  r.amount = num_(r.amount);
+  r.date = dateOnly_(r.date);
+  return r;
+}
+
+function mapAdvance_(r) {
+  return {
+    id: r.id,
+    workerId: r.workerId,
+    type: r.type,
+    amount: num_(r.amount),
+    note: r.note,
+    slipPhoto: r.slipUrl || "",
+    slipId: r.slipId || "",
+    status: r.status,
+    overrideNote: r.overrideNote || "",
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt
+  };
+}
+
+function mapTeamLog_(r) {
+  return {
+    id: r.id,
+    date: r.date,
+    teamId: r.teamId,
+    output: r.output,
+    photos: parseJson_(r.photoUrls, []),
+    photoIds: parseJson_(r.photoIds, []),
+    createdAt: r.createdAt
+  };
+}
+
+function mapTransaction_(r) {
+  r = cloneRow_(r);
+  r.amount = num_(r.amount);
+  r.date = dateOnly_(r.date);
+  return r;
+}
+
+function mapCategory_(r) {
+  r = cloneRow_(r);
+  r.isSystem = String(r.isSystem) === "true" || r.isSystem === true;
+  r.active = String(r.active) !== "false";
+  r.sortOrder = num_(r.sortOrder);
+  return r;
+}
+
+function mapAccount_(r) {
+  r = cloneRow_(r);
+  r.openingBalance = num_(r.openingBalance);
+  r.active = String(r.active) !== "false";
+  return r;
+}
+
+function mappedCollection_(collection) {
+  var sheetName = COLLECTION_SHEETS[collection];
+  if (!sheetName) return [];
+  var rows = collection === "transactions" || collection === "categories" || collection === "accounts" || collection === "dailyPlans"
+    ? readSheetSafe_(sheetName)
+    : readSheet_(sheetName);
+  if (collection === "sites") return rows.map(mapSite_);
+  if (collection === "teams") return rows.map(mapTeam_);
+  if (collection === "workers") return rows.map(mapWorker_);
+  if (collection === "attendance") return rows.map(mapAttendance_);
+  if (collection === "contracts") return rows.map(mapContract_);
+  if (collection === "milestones") return rows.map(mapMilestone_);
+  if (collection === "variations") return rows.map(mapVariation_);
+  if (collection === "progressLogs") return rows.map(mapLog_);
+  if (collection === "advances") return rows.map(mapAdvance_);
+  if (collection === "teamLogs") return rows.map(mapTeamLog_);
+  if (collection === "transactions") return rows.map(mapTransaction_);
+  if (collection === "categories") return rows.map(mapCategory_);
+  if (collection === "accounts") return rows.map(mapAccount_);
+  if (collection === "dailyPlans") return rows.map(mapDailyPlan_);
+  return rows;
+}
+
 function getAllData_() {
-  var sites = readSheet_("Sites").map(function (r) {
-    r.budget = num_(r.budget);
-    r.headcount = num_(r.headcount);
-    r.progress = num_(r.progress);
-    r.phases = normalizePhases_(r.phasesJson, r.type, r.progress);
-    delete r.phasesJson;
-    return r;
-  });
-  var logs = readSheet_("ProgressLogs").map(mapLog_);
-  var teamLogs = readSheet_("TeamLogs").map(function (r) {
-    return {
-      id: r.id,
-      date: r.date,
-      teamId: r.teamId,
-      output: r.output,
-      photos: parseJson_(r.photoUrls, []),
-      photoIds: parseJson_(r.photoIds, []),
-      createdAt: r.createdAt
-    };
-  });
-  var advances = readSheet_("Advances").map(function (r) {
-    return {
-      id: r.id,
-      workerId: r.workerId,
-      type: r.type,
-      amount: num_(r.amount),
-      note: r.note,
-      slipPhoto: r.slipUrl || "",
-      slipId: r.slipId || "",
-      status: r.status,
-      overrideNote: r.overrideNote || "",
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt
-    };
-  });
   return {
     version: 2,
-    sites: sites,
-    teams: readSheet_("Teams").map(function (r) { r.headcount = num_(r.headcount); return r; }),
-    workers: readSheet_("Workers").map(function (r) {
-      r.dailyRate = num_(r.dailyRate);
-      r.active = String(r.active) !== "false";
-      return r;
-    }),
-    attendance: readSheet_("Attendance").map(function (r) {
-      r.otHours = num_(r.otHours);
-      r.wage = num_(r.wage);
-      r.date = dateOnly_(r.date);
-      return r;
-    }),
-    contracts: readSheet_("Contracts").map(function (r) {
-      r.totalValue = num_(r.totalValue);
-      r.retentionPct = num_(r.retentionPct);
-      r.paidAmount = num_(r.paidAmount);
-      r.progress = num_(r.progress);
-      r.dueDate = dateOnly_(r.dueDate);
-      return r;
-    }),
-    milestones: readSheet_("Milestones").map(function (r) {
-      r.amount = num_(r.amount);
-      r.dueDate = dateOnly_(r.dueDate);
-      r.paidAt = dateOnly_(r.paidAt);
-      return r;
-    }),
-    variations: readSheet_("Variations").map(function (r) {
-      r.amount = num_(r.amount);
-      r.date = dateOnly_(r.date);
-      return r;
-    }),
-    progressLogs: logs,
-    advances: advances,
-    teamLogs: teamLogs,
-    transactions: readSheetSafe_("Transactions").map(function (r) {
-      r.amount = num_(r.amount);
-      r.date = dateOnly_(r.date);
-      return r;
-    }),
-    categories: readSheetSafe_("Categories").map(function (r) {
-      r.isSystem = String(r.isSystem) === "true" || r.isSystem === true;
-      r.active = String(r.active) !== "false";
-      r.sortOrder = num_(r.sortOrder);
-      return r;
-    }),
-    accounts: readSheetSafe_("Accounts").map(function (r) {
-      r.openingBalance = num_(r.openingBalance);
-      r.active = String(r.active) !== "false";
-      return r;
-    }),
-    dailyPlans: readSheetSafe_("DailyPlans").map(mapDailyPlan_),
+    sites: mappedCollection_("sites"),
+    teams: mappedCollection_("teams"),
+    workers: mappedCollection_("workers"),
+    attendance: mappedCollection_("attendance"),
+    contracts: mappedCollection_("contracts"),
+    milestones: mappedCollection_("milestones"),
+    variations: mappedCollection_("variations"),
+    progressLogs: mappedCollection_("progressLogs"),
+    advances: mappedCollection_("advances"),
+    teamLogs: mappedCollection_("teamLogs"),
+    transactions: mappedCollection_("transactions"),
+    categories: mappedCollection_("categories"),
+    accounts: mappedCollection_("accounts"),
+    dailyPlans: mappedCollection_("dailyPlans"),
     confirmations: parseJson_(getMeta_("confirmations"), {}),
     nextWorkerSeq: num_(getMeta_("nextWorkerSeq") || 1)
   };
+}
+
+function buildPatch_(action, result) {
+  var patch = { upsert: {}, remove: {} };
+  var collections = Object.keys(COLLECTION_SHEETS);
+  var i;
+  if (_ctx && _ctx.txState) {
+    Object.keys(_ctx.txState.upsertedIds || {}).forEach(function (id) { touch_("transactions", id); });
+    Object.keys(_ctx.txState.removedIds || {}).forEach(function (id) { touchRemove_("transactions", id); });
+  }
+  if (action === "syncAutoTransactions") touchReplace_("transactions");
+  if (action === "addWorker" || action === "bulkAddWorkers" || action === "updateWorker") {
+    if (_ctx) _ctx.includeNextWorkerSeq = true;
+  }
+  for (i = 0; i < collections.length; i++) {
+    var key = collections[i];
+    var mapped = null;
+    if (_ctx && _ctx.dirty.replace[key]) {
+      mapped = mappedCollection_(key);
+      patch.replace = patch.replace || {};
+      patch.replace[key] = mapped;
+      patch.upsert[key] = mapped;
+      continue;
+    }
+    if (_ctx && _ctx.dirty.all[key]) {
+      patch.upsert[key] = mappedCollection_(key);
+    } else if (_ctx && _ctx.dirty.upsert[key]) {
+      mapped = mappedCollection_(key);
+      var wanted = _ctx.dirty.upsert[key];
+      patch.upsert[key] = mapped.filter(function (row) { return wanted[String(row.id)]; });
+    }
+    if (_ctx && _ctx.dirty.remove[key]) {
+      patch.remove[key] = Object.keys(_ctx.dirty.remove[key]);
+    }
+  }
+  if (_ctx && _ctx.includeNextWorkerSeq) patch.nextWorkerSeq = num_(getMeta_("nextWorkerSeq") || 1);
+  if (_ctx && _ctx.includeConfirmations) patch.confirmations = parseJson_(getMeta_("confirmations"), {});
+  if (result && result.plan && result.plan.id) {
+    patch.upsert.dailyPlans = patch.upsert.dailyPlans || [];
+    var hasPlan = patch.upsert.dailyPlans.some(function (p) { return String(p.id) === String(result.plan.id); });
+    if (!hasPlan) patch.upsert.dailyPlans.push(result.plan);
+  }
+  return patch;
 }
 
 function addSite_(req) {
@@ -447,6 +658,8 @@ function addSite_(req) {
     req.dueDate || "", 0, JSON.stringify(phases), new Date().toISOString()
   ]]);
   appendRows_("Teams", [[teamId, req.teamName || ("ทีม" + req.name), siteId, type, req.foreman || "", num_(req.headcount)]]);
+  touch_("sites", siteId);
+  touch_("teams", teamId);
   var contract = null;
   if (type === "contract") {
     contract = addContract_({
@@ -466,9 +679,12 @@ function addContract_(req) {
   appendRows_("Contracts", [[id, req.siteId, req.title, req.teamId, total, 5, 0, req.dueDate || "", 0, "active"]]);
   var parts = [0.3, 0.4, 0.3];
   var names = ["งวด 1 เริ่มงาน", "งวด 2 งานกลางทาง", "งวด 3 ส่งมอบ"];
-  appendRows_("Milestones", names.map(function (name, i) {
+  var milestoneRows = names.map(function (name, i) {
     return [uid_("M"), id, name, Math.round(total * parts[i]), req.dueDate || "", "pending", ""];
-  }));
+  });
+  appendRows_("Milestones", milestoneRows);
+  touch_("contracts", id);
+  milestoneRows.forEach(function (row) { touch_("milestones", row[0]); });
   return { id: id };
 }
 
@@ -476,24 +692,32 @@ function addWorker_(req) {
   var code = nextWorkerCode_();
   appendRows_("Workers", [[code, code, req.name, req.role || "กรรมกร", req.teamId || "", num_(req.dailyRate), req.phone || "", true]]);
   recountTeam_(req.teamId);
+  touch_("workers", code);
+  if (req.teamId) touch_("teams", req.teamId);
+  if (_ctx) _ctx.includeNextWorkerSeq = true;
   return { workerId: code };
 }
 
 function bulkAddWorkers_(req) {
   var rows = [];
+  var codes = [];
   (req.workers || []).forEach(function (w) {
     if (!w || !w.name) return;
-    var code = nextWorkerCode_();
+    var code = nextWorkerCode_(true);
+    codes.push(code);
     rows.push([code, code, w.name, w.role || "กรรมกร", req.teamId || "", num_(w.dailyRate), w.phone || "", true]);
   });
   if (rows.length) appendRows_("Workers", rows);
+  if (codes.length) setMeta_("nextWorkerSeq", String(workerSeq_(codes[codes.length - 1]) + 1));
   recountTeam_(req.teamId);
+  codes.forEach(function (code) { touch_("workers", code); });
+  if (req.teamId) touch_("teams", req.teamId);
+  if (_ctx) _ctx.includeNextWorkerSeq = true;
   return { count: rows.length };
 }
 
 function updateWorker_(req) {
-  var sheet = sheet_("Workers");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Workers");
   var matches = [];
   var i;
   for (i = 1; i < values.length; i++) {
@@ -507,41 +731,55 @@ function updateWorker_(req) {
     else throw new Error("พบรหัสคนงานซ้ำ กรุณารัน repairDuplicateWorkerIds ก่อนบันทึก");
   }
   var oldTeam = values[rowIndex][4];
-  if (req.rename && req.name) sheet.getRange(rowIndex + 1, 3).setValue(req.name);
-  if (req.role) sheet.getRange(rowIndex + 1, 4).setValue(req.role);
-  if (req.teamId != null) sheet.getRange(rowIndex + 1, 5).setValue(req.teamId);
-  if (req.dailyRate != null) sheet.getRange(rowIndex + 1, 6).setValue(num_(req.dailyRate));
-  if (req.phone != null) sheet.getRange(rowIndex + 1, 7).setValue(req.phone);
+  var rowValues = values[rowIndex].slice();
+  while (rowValues.length < SHEETS.Workers.length) rowValues.push("");
+  if (req.rename && req.name) rowValues[2] = req.name;
+  if (req.role) rowValues[3] = req.role;
+  if (req.teamId != null) rowValues[4] = req.teamId;
+  if (req.dailyRate != null) rowValues[5] = num_(req.dailyRate);
+  if (req.phone != null) rowValues[6] = req.phone;
+  writeRow_("Workers", rowIndex + 1, rowValues);
   recountTeam_(oldTeam);
   if (req.teamId) recountTeam_(req.teamId);
+  touch_("workers", values[rowIndex][0] || req.id);
+  if (oldTeam) touch_("teams", oldTeam);
+  if (req.teamId) touch_("teams", req.teamId);
+  if (_ctx) _ctx.includeNextWorkerSeq = true;
   return { id: req.id, row: rowIndex + 1 };
 }
 
 function saveAttendanceBatch_(req) {
   var date = dateOnly_(req.date || today_());
-  var sheet = sheet_("Attendance");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Attendance");
   var index = {};
   for (var i = 1; i < values.length; i++) {
     index[dateOnly_(values[i][1]) + "|" + values[i][2]] = i + 1;
   }
   var workers = {};
   readSheet_("Workers").forEach(function (w) { workers[w.id] = w; });
+  var inserts = [];
+  var savedIds = [];
   (req.records || []).forEach(function (rec) {
     var worker = workers[rec.workerId] || {};
     var status = rec.status || "present";
     var ot = status === "absent" ? 0 : num_(rec.otHours);
     var wage = wageOf_(worker.dailyRate, status, ot);
     var key = date + "|" + rec.workerId;
-    var row = [valuesRowId_(index[key], values) || uid_("A"), date, rec.workerId, rec.teamId || worker.teamId || "", status, ot, wage, new Date().toISOString()];
-    if (index[key]) sheet.getRange(index[key], 1, 1, row.length).setValues([row]);
-    else sheet.appendRow(row);
+    var existingId = valuesRowId_(index[key], values);
+    var rowId = existingId || uid_("A");
+    var row = [rowId, date, rec.workerId, rec.teamId || worker.teamId || "", status, ot, wage, new Date().toISOString()];
+    savedIds.push(rowId);
+    if (index[key]) writeRow_("Attendance", index[key], row);
+    else inserts.push(row);
   });
+  if (inserts.length) appendRows_("Attendance", inserts);
   if (req.confirmTeamId) {
     var conf = parseJson_(getMeta_("confirmations"), {});
     conf[date + "|" + req.confirmTeamId] = true;
     setMeta_("confirmations", JSON.stringify(conf));
+    if (_ctx) _ctx.includeConfirmations = true;
   }
+  savedIds.forEach(function (id) { touch_("attendance", id); });
   syncWageTransactionsForDate_(date);
   return { saved: (req.records || []).length };
 }
@@ -550,6 +788,7 @@ function addTeamLog_(req) {
   var saved = savePhotos_(req.photos || [], "Progress");
   var id = uid_("TL");
   appendRows_("TeamLogs", [[id, req.date || today_(), req.teamId, req.output || "", JSON.stringify(saved.urls), JSON.stringify(saved.ids), new Date().toISOString()]]);
+  touch_("teamLogs", id);
   return { id: id };
 }
 
@@ -560,9 +799,12 @@ function addProgressLog_(req) {
     id, req.siteId || "", req.teamId || "", req.contractId || "", req.date || today_(),
     num_(req.percent), req.note || "", JSON.stringify(saved.urls), JSON.stringify(saved.ids), new Date().toISOString()
   ]]);
+  touch_("progressLogs", id);
   if (req.siteId && req.percent != null) updateSiteField_(req.siteId, "progress", num_(req.percent));
   if (req.siteId && req.phaseName) updateSitePhase_({ siteId: req.siteId, phaseName: req.phaseName, progress: req.phaseProgress });
   if (req.contractId && req.percent != null) updateContractField_(req.contractId, "progress", num_(req.percent));
+  if (req.siteId) touch_("sites", req.siteId);
+  if (req.contractId) touch_("contracts", req.contractId);
   return { id: id, photos: saved.urls };
 }
 
@@ -578,6 +820,7 @@ function updateSitePhase_(req) {
   });
   if (!found && req.phaseName) phases.push({ name: req.phaseName, progress: Math.max(0, Math.min(100, num_(req.progress))), custom: true });
   writeSitePhases_(site.row, phases);
+  touch_("sites", req.siteId);
   return { siteId: req.siteId, progress: averageProgress_(phases) };
 }
 
@@ -585,6 +828,7 @@ function updateSitePhases_(req) {
   var site = findSiteRow_(req.siteId || req.id);
   var phases = req.phases ? normalizePhases_(req.phases, site.values[3], site.values[8]) : normalizePhases_(site.values[9], site.values[3], site.values[8]);
   writeSitePhases_(site.row, phases);
+  touch_("sites", req.siteId || req.id);
   return { siteId: req.siteId || req.id, phases: phases };
 }
 
@@ -597,6 +841,7 @@ function addSitePhase_(req) {
   if (exists) throw new Error("มีเฟสงานนี้อยู่แล้ว");
   phases.push({ name: name, progress: num_(req.progress), custom: true });
   writeSitePhases_(site.row, phases);
+  touch_("sites", req.siteId);
   return { siteId: req.siteId, phase: name, phases: phases };
 }
 
@@ -610,6 +855,7 @@ function deleteSitePhase_(req) {
   if (!target.custom && DEFAULT_PHASE_NAMES.indexOf(target.name) >= 0) throw new Error("ลบเฟสงานเริ่มต้นไม่ได้");
   phases = phases.filter(function (p) { return p.name !== name; });
   writeSitePhases_(site.row, phases);
+  touch_("sites", req.siteId);
   return { siteId: req.siteId, phases: phases };
 }
 
@@ -623,17 +869,21 @@ function addAdvance_(req) {
   var id = uid_("ADV");
   var now = new Date().toISOString();
   appendRows_("Advances", [[id, req.workerId, req.type || "wage", num_(req.amount), req.note || "", slip.url, slip.id, "pending", req.overrideNote || "", now, now]]);
+  touch_("advances", id);
   upsertAdvanceTransaction_(id);
   return { id: id };
 }
 
 function updateAdvanceStatus_(req) {
-  var sheet = sheet_("Advances");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Advances");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(req.id)) {
-      sheet.getRange(i + 1, 8).setValue(req.status);
-      sheet.getRange(i + 1, 11).setValue(new Date().toISOString());
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Advances.length) rowValues.push("");
+      rowValues[7] = req.status;
+      rowValues[10] = new Date().toISOString();
+      writeRow_("Advances", i + 1, rowValues);
+      touch_("advances", req.id);
       upsertAdvanceTransaction_(req.id);
       return { id: req.id, status: req.status };
     }
@@ -642,31 +892,40 @@ function updateAdvanceStatus_(req) {
 }
 
 function batchApproveAdvances_() {
-  var sheet = sheet_("Advances");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Advances");
   var count = 0;
   var now = new Date().toISOString();
+  var ids = [];
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][7]) === "pending") {
-      sheet.getRange(i + 1, 8).setValue("approved");
-      sheet.getRange(i + 1, 11).setValue(now);
-      upsertAdvanceTransaction_(values[i][0]);
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Advances.length) rowValues.push("");
+      rowValues[7] = "approved";
+      rowValues[10] = now;
+      writeRow_("Advances", i + 1, rowValues);
+      ids.push(values[i][0]);
       count++;
     }
   }
+  ids.forEach(function (id) {
+    touch_("advances", id);
+    upsertAdvanceTransaction_(id);
+  });
   return { count: count };
 }
 
 function toggleMilestone_(req) {
-  var sheet = sheet_("Milestones");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Milestones");
   var contractId = "";
   var milestoneId = "";
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(req.id)) {
       var paid = req.status ? req.status === "paid" : String(values[i][5]) !== "paid";
-      sheet.getRange(i + 1, 6).setValue(paid ? "paid" : "pending");
-      sheet.getRange(i + 1, 7).setValue(paid ? today_() : "");
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Milestones.length) rowValues.push("");
+      rowValues[5] = paid ? "paid" : "pending";
+      rowValues[6] = paid ? today_() : "";
+      writeRow_("Milestones", i + 1, rowValues);
       contractId = values[i][1];
       milestoneId = values[i][0];
       break;
@@ -675,6 +934,8 @@ function toggleMilestone_(req) {
   if (!contractId) throw new Error("ไม่พบงวดงาน");
   recalcContractPaid_(contractId);
   upsertMilestoneTransaction_(milestoneId);
+  touch_("milestones", milestoneId);
+  touch_("contracts", contractId);
   return { id: req.id, contractId: contractId };
 }
 
@@ -682,17 +943,21 @@ function addVariation_(req) {
   var id = uid_("V");
   var amount = num_(req.amount);
   appendRows_("Variations", [[id, req.contractId, req.type || "add", req.title, amount, req.date || today_(), req.note || ""]]);
-  var sheet = sheet_("Contracts");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Contracts");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(req.contractId)) {
       var total = num_(values[i][4]);
       if (req.type === "reduce") total = Math.max(0, total - amount);
       else total += amount;
-      sheet.getRange(i + 1, 5).setValue(total);
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Contracts.length) rowValues.push("");
+      rowValues[4] = total;
+      writeRow_("Contracts", i + 1, rowValues);
       break;
     }
   }
+  touch_("variations", id);
+  touch_("contracts", req.contractId);
   upsertVariationTransaction_(id);
   return { id: id };
 }
@@ -716,16 +981,20 @@ function saveTransaction_(req) {
     req.counterparty || "", req.accountId || "ACC-01", amount, req.status || "settled", "manual",
     "", "", slip.url, slip.id, req.note || "", now, now
   ]]);
+  touch_("transactions", id);
   return { id: id, slipUrl: slip.url };
 }
 
 function updateTransactionStatus_(req) {
-  var sheet = sheet_("Transactions");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Transactions");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(req.id)) {
-      sheet.getRange(i + 1, 10).setValue(req.status || "settled");
-      sheet.getRange(i + 1, 18).setValue(new Date().toISOString());
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Transactions.length) rowValues.push("");
+      rowValues[9] = req.status || "settled";
+      rowValues[17] = new Date().toISOString();
+      writeRow_("Transactions", i + 1, rowValues);
+      touch_("transactions", req.id);
       return { id: req.id, status: req.status };
     }
   }
@@ -734,11 +1003,13 @@ function updateTransactionStatus_(req) {
 
 function deleteTransaction_(req) {
   var sheet = sheet_("Transactions");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Transactions");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(req.id)) {
       if (String(values[i][10] || "manual") !== "manual") throw new Error("ลบได้เฉพาะรายการที่บันทึกเอง");
       sheet.deleteRow(i + 1);
+      invalidateSheet_("Transactions");
+      touchRemove_("transactions", req.id);
       return { id: req.id };
     }
   }
@@ -756,17 +1027,21 @@ function saveCategory_(req) {
   }
   var id = uid_("CAT");
   appendRows_("Categories", [[id, name, type, false, true, rows.filter(function (r) { return r.type === type; }).length + 1, new Date().toISOString()]]);
+  touch_("categories", id);
   return { id: id, name: name, type: type };
 }
 
 function toggleCategoryActive_(req) {
-  var sheet = sheet_("Categories");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Categories");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(req.id)) {
       if (String(values[i][3]) === "true" || values[i][3] === true) throw new Error("หมวดหมู่อัตโนมัติถูกล็อกไว้");
       var next = req.active != null ? req.active : !(String(values[i][4]) !== "false");
-      sheet.getRange(i + 1, 5).setValue(next);
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Categories.length) rowValues.push("");
+      rowValues[4] = next;
+      writeRow_("Categories", i + 1, rowValues);
+      touch_("categories", req.id);
       return { id: req.id, active: next };
     }
   }
@@ -776,26 +1051,31 @@ function toggleCategoryActive_(req) {
 function saveAccount_(req) {
   ensureFinanceSheets_();
   var id = req.id || uid_("ACC");
-  var sheet = sheet_("Accounts");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Accounts");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(id)) {
-      sheet.getRange(i + 1, 2).setValue(req.name || values[i][1]);
-      if (req.type) sheet.getRange(i + 1, 3).setValue(req.type);
-      if (req.openingBalance != null) sheet.getRange(i + 1, 4).setValue(num_(req.openingBalance));
-      if (req.active != null) sheet.getRange(i + 1, 5).setValue(req.active);
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Accounts.length) rowValues.push("");
+      rowValues[1] = req.name || values[i][1];
+      if (req.type) rowValues[2] = req.type;
+      if (req.openingBalance != null) rowValues[3] = num_(req.openingBalance);
+      if (req.active != null) rowValues[4] = req.active;
+      writeRow_("Accounts", i + 1, rowValues);
+      touch_("accounts", id);
       return { id: id };
     }
   }
   appendRows_("Accounts", [[id, req.name || "", req.type || "bank", num_(req.openingBalance), req.active !== false, new Date().toISOString()]]);
+  touch_("accounts", id);
   return { id: id };
 }
 
 var DAILY_PLAN_STATUSES = ["planned", "doing", "done", "delayed"];
 
 function ensureDailyPlanSheet_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName("DailyPlans") || ss.insertSheet("DailyPlans");
+  var ss = ss_();
+  var sheet = (_ctx && _ctx.sheets.DailyPlans) || ss.getSheetByName("DailyPlans") || ss.insertSheet("DailyPlans");
+  if (_ctx) _ctx.sheets.DailyPlans = sheet;
   ensureHeader_(sheet, SHEETS.DailyPlans);
 }
 
@@ -824,7 +1104,7 @@ function formatDailyPlanId_(seq) {
   return "PL-" + s;
 }
 
-function nextDailyPlanId_() {
+function nextDailyPlanId_(deferMeta) {
   ensureDailyPlanSheet_();
   var used = {};
   var max = 0;
@@ -833,13 +1113,25 @@ function nextDailyPlanId_() {
     if (n > max) max = n;
     if (p.id) used[String(p.id)] = true;
   });
+  if (_ctx && _ctx.pendingPlanIds) {
+    _ctx.pendingPlanIds.forEach(function (id) {
+      var n = workerSeq_(id);
+      if (n > max) max = n;
+      used[String(id)] = true;
+    });
+  }
   var seq = Math.max(max + 1, num_(getMeta_("nextDailyPlanSeq") || 1), 1);
   var id = formatDailyPlanId_(seq);
   while (used[id]) {
     seq += 1;
     id = formatDailyPlanId_(seq);
   }
-  setMeta_("nextDailyPlanSeq", String(seq + 1));
+  if (!deferMeta) setMeta_("nextDailyPlanSeq", String(seq + 1));
+  else if (_ctx) {
+    _ctx.pendingPlanIds = _ctx.pendingPlanIds || [];
+    _ctx.pendingPlanIds.push(id);
+    _ctx.nextDailyPlanSeq = seq + 1;
+  }
   return id;
 }
 
@@ -854,7 +1146,7 @@ function dailyPlanRow_(plan) {
 function findDailyPlanRow_(id) {
   ensureDailyPlanSheet_();
   var sheet = sheet_("DailyPlans");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("DailyPlans");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(id)) return { row: i + 1, values: values[i], sheet: sheet };
   }
@@ -898,8 +1190,9 @@ function saveDailyPlan_(req) {
     createdAt: existing ? (existing.values[12] || now) : now,
     updatedAt: now
   };
-  if (existing) existing.sheet.getRange(existing.row, 1, 1, 14).setValues([dailyPlanRow_(plan)]);
+  if (existing) writeRow_("DailyPlans", existing.row, dailyPlanRow_(plan));
   else appendRows_("DailyPlans", [dailyPlanRow_(plan)]);
+  touch_("dailyPlans", plan.id);
   return { plan: plan };
 }
 
@@ -908,9 +1201,13 @@ function updateDailyPlanStatus_(req) {
   if (!found) throw new Error("ไม่พบแผนงาน");
   var status = normalizeDailyPlanStatus_(req.status);
   var blocker = req.blockerNote != null ? String(req.blockerNote) : String(found.values[11] || "");
-  found.sheet.getRange(found.row, 11).setValue(status);
-  found.sheet.getRange(found.row, 12).setValue(blocker);
-  found.sheet.getRange(found.row, 14).setValue(new Date().toISOString());
+  var rowValues = found.values.slice();
+  while (rowValues.length < SHEETS.DailyPlans.length) rowValues.push("");
+  rowValues[10] = status;
+  rowValues[11] = blocker;
+  rowValues[13] = new Date().toISOString();
+  writeRow_("DailyPlans", found.row, rowValues);
+  touch_("dailyPlans", req.id);
   return { id: req.id, status: status, blockerNote: blocker };
 }
 
@@ -918,6 +1215,8 @@ function deleteDailyPlan_(req) {
   var found = findDailyPlanRow_(req.id);
   if (!found) throw new Error("ไม่พบแผนงาน");
   found.sheet.deleteRow(found.row);
+  invalidateSheet_("DailyPlans");
+  touchRemove_("dailyPlans", req.id);
   return { id: req.id };
 }
 
@@ -949,6 +1248,8 @@ function copyDailyPlans_(req) {
   var copied = 0;
   var skipped = 0;
   var now = new Date().toISOString();
+  var inserts = [];
+  var copiedIds = [];
   plans.filter(function (p) { return p.date === sourceDate; }).forEach(function (p) {
     var key = p.siteId + "|" + p.teamId + "|" + p.taskTitle;
     if (existingKeys[key]) {
@@ -957,7 +1258,7 @@ function copyDailyPlans_(req) {
     }
     existingKeys[key] = true;
     var plan = {
-      id: nextDailyPlanId_(),
+      id: nextDailyPlanId_(true),
       date: targetDate,
       siteId: p.siteId,
       teamId: p.teamId,
@@ -972,39 +1273,66 @@ function copyDailyPlans_(req) {
       createdAt: now,
       updatedAt: now
     };
-    appendRows_("DailyPlans", [dailyPlanRow_(plan)]);
+    inserts.push(dailyPlanRow_(plan));
+    copiedIds.push(plan.id);
     copied += 1;
   });
+  if (inserts.length) appendRows_("DailyPlans", inserts);
+  if (_ctx && _ctx.nextDailyPlanSeq) setMeta_("nextDailyPlanSeq", String(_ctx.nextDailyPlanSeq));
+  copiedIds.forEach(function (id) { touch_("dailyPlans", id); });
   return { copied: copied, skipped: skipped, sourceDate: sourceDate, targetDate: targetDate };
+}
+
+function loadFinanceMaps_() {
+  if (_ctx && _ctx.financeMaps) return _ctx.financeMaps;
+  var maps = {
+    workers: {},
+    teams: {},
+    contracts: {},
+    attendance: readSheetSafe_("Attendance"),
+    advances: {},
+    milestones: {},
+    variations: {}
+  };
+  readSheetSafe_("Workers").forEach(function (w) { maps.workers[String(w.id)] = w; });
+  readSheetSafe_("Teams").forEach(function (t) { maps.teams[String(t.id)] = t; });
+  readSheetSafe_("Contracts").forEach(function (c) { maps.contracts[String(c.id)] = c; });
+  readSheetSafe_("Advances").forEach(function (a) { maps.advances[String(a.id)] = a; });
+  readSheetSafe_("Milestones").forEach(function (m) { maps.milestones[String(m.id)] = m; });
+  readSheetSafe_("Variations").forEach(function (v) { maps.variations[String(v.id)] = v; });
+  if (_ctx) _ctx.financeMaps = maps;
+  return maps;
 }
 
 function syncAutoTransactions_() {
   ensureFinanceSheets_();
   seedFinanceDefaults_();
+  loadFinanceMaps_();
   var dates = {};
   readSheet_("Attendance").forEach(function (a) { dates[dateOnly_(a.date)] = true; });
   Object.keys(dates).forEach(function (date) { syncWageTransactionsForDate_(date); });
   readSheet_("Advances").forEach(function (adv) { upsertAdvanceTransaction_(adv.id); });
   readSheet_("Milestones").forEach(function (ms) { upsertMilestoneTransaction_(ms.id); });
   readSheet_("Variations").forEach(function (vo) { upsertVariationTransaction_(vo.id); });
+  flushTransactions_();
+  touchReplace_("transactions");
   return { ok: true };
 }
 
 function syncWageTransactionsForDate_(date) {
   if (!sheetExists_("Transactions")) return;
+  var maps = loadFinanceMaps_();
   var totals = {};
-  readSheet_("Attendance").forEach(function (a) {
+  (maps.attendance || readSheet_("Attendance")).forEach(function (a) {
     if (dateOnly_(a.date) !== date) return;
     var key = date + ":" + a.teamId;
     totals[key] = (totals[key] || 0) + num_(a.wage);
   });
-  var teams = {};
-  readSheet_("Teams").forEach(function (t) { teams[t.id] = t; });
   var seen = {};
   Object.keys(totals).forEach(function (key) {
     seen[key] = true;
     var teamId = key.split(":")[1];
-    var team = teams[teamId] || {};
+    var team = maps.teams[teamId] || {};
     if (!totals[key]) {
       upsertAutoTransaction_({ refType: "wage", refId: key, remove: true });
       return;
@@ -1023,7 +1351,8 @@ function syncWageTransactionsForDate_(date) {
       accountId: "ACC-02"
     });
   });
-  readSheetSafe_("Transactions").forEach(function (tx) {
+  var txRows = (_ctx && _ctx.txState ? _ctx.txState.rows : readSheetSafe_("Transactions")).slice();
+  txRows.forEach(function (tx) {
     if (tx.refType === "wage" && String(tx.refId).indexOf(date + ":") === 0 && !seen[tx.refId]) {
       upsertAutoTransaction_({ refType: "wage", refId: tx.refId, remove: true });
     }
@@ -1032,16 +1361,17 @@ function syncWageTransactionsForDate_(date) {
 
 function upsertAdvanceTransaction_(advanceId) {
   if (!sheetExists_("Transactions")) return;
-  var adv = null;
-  readSheet_("Advances").forEach(function (row) { if (String(row.id) === String(advanceId)) adv = row; });
+  var maps = loadFinanceMaps_();
+  var adv = maps.advances[String(advanceId)] || null;
+  if (!adv) {
+    readSheet_("Advances").forEach(function (row) { if (String(row.id) === String(advanceId)) adv = row; });
+  }
   if (!adv || adv.status === "rejected") {
     upsertAutoTransaction_({ refType: "advance", refId: advanceId, remove: true });
     return;
   }
-  var worker = null;
-  readSheet_("Workers").forEach(function (w) { if (String(w.id) === String(adv.workerId)) worker = w; });
-  var team = null;
-  if (worker) readSheet_("Teams").forEach(function (t) { if (String(t.id) === String(worker.teamId)) team = t; });
+  var worker = maps.workers[String(adv.workerId)] || null;
+  var team = worker ? (maps.teams[String(worker.teamId)] || null) : null;
   var settled = adv.status === "approved" || adv.status === "deducted";
   upsertAutoTransaction_({
     date: dateOnly_(adv.createdAt) || today_(),
@@ -1063,14 +1393,16 @@ function upsertAdvanceTransaction_(advanceId) {
 
 function upsertMilestoneTransaction_(milestoneId) {
   if (!sheetExists_("Transactions")) return;
-  var ms = null;
-  readSheet_("Milestones").forEach(function (row) { if (String(row.id) === String(milestoneId)) ms = row; });
+  var maps = loadFinanceMaps_();
+  var ms = maps.milestones[String(milestoneId)] || null;
+  if (!ms) {
+    readSheet_("Milestones").forEach(function (row) { if (String(row.id) === String(milestoneId)) ms = row; });
+  }
   if (!ms || ms.status !== "paid") {
     upsertAutoTransaction_({ refType: "milestone", refId: milestoneId, remove: true });
     return;
   }
-  var contract = null;
-  readSheet_("Contracts").forEach(function (c) { if (String(c.id) === String(ms.contractId)) contract = c; });
+  var contract = maps.contracts[String(ms.contractId)] || null;
   upsertAutoTransaction_({
     date: dateOnly_(ms.paidAt) || today_(),
     siteId: contract ? contract.siteId : "",
@@ -1088,14 +1420,16 @@ function upsertMilestoneTransaction_(milestoneId) {
 
 function upsertVariationTransaction_(variationId) {
   if (!sheetExists_("Transactions")) return;
-  var vo = null;
-  readSheet_("Variations").forEach(function (row) { if (String(row.id) === String(variationId)) vo = row; });
+  var maps = loadFinanceMaps_();
+  var vo = maps.variations[String(variationId)] || null;
+  if (!vo) {
+    readSheet_("Variations").forEach(function (row) { if (String(row.id) === String(variationId)) vo = row; });
+  }
   if (!vo) {
     upsertAutoTransaction_({ refType: "variation", refId: variationId, remove: true });
     return;
   }
-  var contract = null;
-  readSheet_("Contracts").forEach(function (c) { if (String(c.id) === String(vo.contractId)) contract = c; });
+  var contract = maps.contracts[String(vo.contractId)] || null;
   var isReduce = vo.type === "reduce";
   upsertAutoTransaction_({
     date: dateOnly_(vo.date) || today_(),
@@ -1112,7 +1446,50 @@ function upsertVariationTransaction_(variationId) {
   });
 }
 
-function upsertAutoTransaction_(spec) {
+function transactionToRow_(r) {
+  return SHEETS.Transactions.map(function (h) { return r[h] != null ? r[h] : ""; });
+}
+
+function ensureTxState_() {
+  if (!_ctx) return null;
+  if (_ctx.txState) return _ctx.txState;
+  ensureFinanceSheets_();
+  var rows = readSheetSafe_("Transactions").map(cloneRow_);
+  var byRef = {};
+  var byId = {};
+  rows.forEach(function (r) {
+    byId[String(r.id)] = r;
+    if (r.refType) byRef[String(r.refType) + "|" + String(r.refId)] = r;
+  });
+  _ctx.txState = {
+    rows: rows,
+    byRef: byRef,
+    byId: byId,
+    dirty: false,
+    removedIds: {},
+    upsertedIds: {}
+  };
+  return _ctx.txState;
+}
+
+function flushTransactions_() {
+  if (!_ctx || !_ctx.txState || !_ctx.txState.dirty) return;
+  var sheet = sheet_("Transactions");
+  var width = SHEETS.Transactions.length;
+  var last = sheet.getLastRow();
+  if (last > 1) {
+    sheet.getRange(2, 1, last - 1, Math.max(width, sheet.getLastColumn() || width)).clearContent();
+  }
+  var rows = _ctx.txState.rows.map(transactionToRow_);
+  if (rows.length) sheet.getRange(2, 1, rows.length, width).setValues(rows);
+  var kept = _ctx.txState;
+  invalidateSheet_("Transactions");
+  _ctx.txState = kept;
+  _ctx.txState.dirty = false;
+  _ctx.tables.Transactions = kept.rows.map(cloneRow_);
+}
+
+function upsertAutoTransactionImmediate_(spec) {
   ensureFinanceSheets_();
   var sheet = sheet_("Transactions");
   var values = sheet.getDataRange().getValues();
@@ -1153,6 +1530,62 @@ function upsertAutoTransaction_(spec) {
   return { id: row[0] };
 }
 
+function upsertAutoTransaction_(spec) {
+  if (!_ctx) return upsertAutoTransactionImmediate_(spec);
+  if (!sheetExists_("Transactions")) {
+    try { ensureFinanceSheets_(); } catch (err) { return null; }
+  }
+  var state = ensureTxState_();
+  var key = String(spec.refType) + "|" + String(spec.refId);
+  var existing = state.byRef[key];
+  if (spec.remove) {
+    if (existing) {
+      state.removedIds[String(existing.id)] = true;
+      delete state.upsertedIds[String(existing.id)];
+      delete state.byRef[key];
+      delete state.byId[String(existing.id)];
+      state.rows = state.rows.filter(function (r) { return String(r.id) !== String(existing.id); });
+      state.dirty = true;
+      touchRemove_("transactions", existing.id);
+    }
+    return null;
+  }
+  var now = new Date().toISOString();
+  var row = {
+    id: existing ? existing.id : uid_("TX"),
+    date: spec.date || today_(),
+    siteId: spec.siteId || "",
+    type: spec.type || "expense",
+    category: spec.category || "",
+    title: spec.title || "",
+    counterparty: spec.counterparty || "",
+    accountId: spec.accountId || "ACC-01",
+    amount: num_(spec.amount),
+    status: spec.status || "settled",
+    source: spec.source || "auto",
+    refType: spec.refType || "",
+    refId: spec.refId || "",
+    slipUrl: spec.slipUrl || "",
+    slipId: spec.slipId || "",
+    note: spec.note || "",
+    createdAt: existing ? (existing.createdAt || now) : now,
+    updatedAt: now
+  };
+  if (existing) {
+    Object.keys(row).forEach(function (k) { existing[k] = row[k]; });
+    state.upsertedIds[String(existing.id)] = true;
+    touch_("transactions", existing.id);
+  } else {
+    state.rows.push(row);
+    state.byRef[key] = row;
+    state.byId[String(row.id)] = row;
+    state.upsertedIds[String(row.id)] = true;
+    touch_("transactions", row.id);
+  }
+  state.dirty = true;
+  return { id: row.id };
+}
+
 function recalcContractPaid_(contractId) {
   var paid = 0;
   var all = 0;
@@ -1165,13 +1598,15 @@ function recalcContractPaid_(contractId) {
       paid += num_(m.amount);
     }
   });
-  var sheet = sheet_("Contracts");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Contracts");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(contractId)) {
-      sheet.getRange(i + 1, 7).setValue(paid);
-      sheet.getRange(i + 1, 9).setValue(all ? Math.round((done / all) * 100) : 0);
-      sheet.getRange(i + 1, 10).setValue(all && done === all ? "completed" : "active");
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Contracts.length) rowValues.push("");
+      rowValues[6] = paid;
+      rowValues[8] = all ? Math.round((done / all) * 100) : 0;
+      rowValues[9] = all && done === all ? "completed" : "active";
+      writeRow_("Contracts", i + 1, rowValues);
       return;
     }
   }
@@ -1258,28 +1693,38 @@ function ensureHeader_(sheet, headers) {
 }
 
 function sheet_(name) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName(name);
+  var ss = ss_();
+  var sheet = (_ctx && _ctx.sheets[name]) || ss.getSheetByName(name);
   if (!sheet) throw new Error("ยังไม่ได้สร้างชีต " + name + " กรุณารัน setupDatabase ก่อน");
+  if (_ctx) _ctx.sheets[name] = sheet;
   return sheet;
 }
 
 function sheetExists_(name) {
-  return Boolean(SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name));
+  if (_ctx && _ctx.sheets[name]) return true;
+  var sheet = ss_().getSheetByName(name);
+  if (sheet && _ctx) _ctx.sheets[name] = sheet;
+  return Boolean(sheet);
 }
 
 function ensureFinanceSheets_() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = ss_();
   ["Transactions", "Categories", "Accounts"].forEach(function (name) {
-    var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
+    var sheet = (_ctx && _ctx.sheets[name]) || ss.getSheetByName(name) || ss.insertSheet(name);
+    if (_ctx) _ctx.sheets[name] = sheet;
     ensureHeader_(sheet, SHEETS[name]);
   });
 }
 
-function readSheet_(name) {
-  var sheet = sheet_(name);
-  var values = sheet.getDataRange().getValues();
-  if (values.length < 2) return [];
+function sheetValues_(name) {
+  if (_ctx && Object.prototype.hasOwnProperty.call(_ctx.raw, name)) return _ctx.raw[name];
+  var values = sheet_(name).getDataRange().getValues();
+  if (_ctx) _ctx.raw[name] = values;
+  return values;
+}
+
+function rowsFromValues_(values) {
+  if (!values || values.length < 2) return [];
   var headers = values[0];
   var rows = [];
   for (var i = 1; i < values.length; i++) {
@@ -1291,27 +1736,45 @@ function readSheet_(name) {
   return rows;
 }
 
+function readSheet_(name) {
+  if (_ctx && _ctx.tables[name]) return _ctx.tables[name];
+  var rows = rowsFromValues_(sheetValues_(name));
+  if (_ctx) _ctx.tables[name] = rows;
+  return rows;
+}
+
+function readSheetCached_(name) {
+  return readSheet_(name);
+}
+
 function readSheetSafe_(name) {
   if (!sheetExists_(name)) return [];
   return readSheet_(name);
+}
+
+function writeRow_(name, rowIndex, rowValues) {
+  sheet_(name).getRange(rowIndex, 1, 1, rowValues.length).setValues([rowValues]);
+  invalidateSheet_(name);
 }
 
 function appendRows_(name, rows) {
   if (!rows || !rows.length) return;
   var sheet = sheet_(name);
   sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  invalidateSheet_(name);
 }
 
 function setMeta_(key, value) {
-  var sheet = sheet_("Meta");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Meta");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(key)) {
-      sheet.getRange(i + 1, 2).setValue(value);
+      sheet_("Meta").getRange(i + 1, 2).setValue(value);
+      invalidateSheet_("Meta");
       return;
     }
   }
-  sheet.appendRow([key, value]);
+  sheet_("Meta").appendRow([key, value]);
+  invalidateSheet_("Meta");
 }
 
 function getMeta_(key) {
@@ -1333,7 +1796,7 @@ function formatWorkerCode_(seq) {
   return "W-" + s;
 }
 
-function nextWorkerCode_() {
+function nextWorkerCode_(deferMeta) {
   var used = {};
   var max = 0;
   readSheet_("Workers").forEach(function (w) {
@@ -1342,13 +1805,24 @@ function nextWorkerCode_() {
     if (w.code) used[String(w.code)] = true;
     if (w.id) used[String(w.id)] = true;
   });
+  if (_ctx && _ctx.pendingWorkerCodes) {
+    _ctx.pendingWorkerCodes.forEach(function (code) {
+      var n = workerSeq_(code);
+      if (n > max) max = n;
+      used[String(code)] = true;
+    });
+  }
   var seq = max + 1;
   var code = formatWorkerCode_(seq);
   while (used[code]) {
     seq += 1;
     code = formatWorkerCode_(seq);
   }
-  setMeta_("nextWorkerSeq", String(seq + 1));
+  if (!deferMeta) setMeta_("nextWorkerSeq", String(seq + 1));
+  else if (_ctx) {
+    _ctx.pendingWorkerCodes = _ctx.pendingWorkerCodes || [];
+    _ctx.pendingWorkerCodes.push(code);
+  }
   return code;
 }
 
@@ -1357,11 +1831,14 @@ function recountTeam_(teamId) {
   var count = readSheet_("Workers").filter(function (w) {
     return String(w.teamId) === String(teamId) && String(w.active) !== "false";
   }).length;
-  var sheet = sheet_("Teams");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Teams");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(teamId)) {
-      sheet.getRange(i + 1, 6).setValue(count);
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Teams.length) rowValues.push("");
+      rowValues[5] = count;
+      writeRow_("Teams", i + 1, rowValues);
+      touch_("teams", teamId);
       return;
     }
   }
@@ -1369,7 +1846,7 @@ function recountTeam_(teamId) {
 
 function findSiteRow_(siteId) {
   var sheet = sheet_("Sites");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Sites");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(siteId)) return { row: i + 1, values: values[i], sheet: sheet };
   }
@@ -1394,19 +1871,24 @@ function averageProgress_(phases) {
 }
 
 function writeSitePhases_(row, phases) {
-  var sheet = sheet_("Sites");
-  sheet.getRange(row, 9).setValue(averageProgress_(phases));
-  sheet.getRange(row, 10).setValue(JSON.stringify(phases || []));
+  var values = sheetValues_("Sites");
+  var rowValues = (values[row - 1] || []).slice();
+  while (rowValues.length < SHEETS.Sites.length) rowValues.push("");
+  rowValues[8] = averageProgress_(phases);
+  rowValues[9] = JSON.stringify(phases || []);
+  writeRow_("Sites", row, rowValues);
 }
 
 function updateSiteField_(siteId, field, value) {
   var col = { progress: 9 }[field];
   if (!col) return;
-  var sheet = sheet_("Sites");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Sites");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(siteId)) {
-      sheet.getRange(i + 1, col).setValue(value);
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Sites.length) rowValues.push("");
+      rowValues[col - 1] = value;
+      writeRow_("Sites", i + 1, rowValues);
       return;
     }
   }
@@ -1415,11 +1897,13 @@ function updateSiteField_(siteId, field, value) {
 function updateContractField_(contractId, field, value) {
   var col = { progress: 9 }[field];
   if (!col) return;
-  var sheet = sheet_("Contracts");
-  var values = sheet.getDataRange().getValues();
+  var values = sheetValues_("Contracts");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(contractId)) {
-      sheet.getRange(i + 1, col).setValue(value);
+      var rowValues = values[i].slice();
+      while (rowValues.length < SHEETS.Contracts.length) rowValues.push("");
+      rowValues[col - 1] = value;
+      writeRow_("Contracts", i + 1, rowValues);
       return;
     }
   }

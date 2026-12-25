@@ -139,6 +139,7 @@ img { max-width: 100%; display: block; }
 }
 .pill.demo { background: var(--amber-soft); color: #9a3412; border-color: #fed7aa; }
 .pill.live { background: var(--emerald-soft); color: #065f46; border-color: #a7f3d0; }
+.pill.sync { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
 .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 
 .content { padding: 22px; display: flex; flex-direction: column; gap: 18px; }

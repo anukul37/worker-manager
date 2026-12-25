@@ -82,7 +82,10 @@
     planNewPhase: "",
     planDraft: null,
     progTeamId: "",
-    charts: []
+    charts: [],
+    syncing: false,
+    saving: false,
+    preserveScroll: false
   };
 
   const $ = function (id) { return document.getElementById(id); };
@@ -154,6 +157,15 @@
     }, 1800);
   }
 
+  function snapshotData() {
+    return JSON.parse(JSON.stringify(state.data || {}));
+  }
+
+  function setSaving(on) {
+    state.saving = Boolean(on);
+    renderNav();
+  }
+
   async function runSave(button, work, successText, after) {
     const btn = typeof button === "string" ? $(button) : button;
     const original = btn ? btn.textContent : "";
@@ -164,12 +176,14 @@
       btn.classList.add("is-saving");
       btn.textContent = "กำลังบันทึก...";
     }
+    setSaving(true);
     try {
       const result = await work();
       toast(successText || "บันทึกสำเร็จ ✓");
       if (typeof after === "function") after(result);
       else if (result && result.data) {
         state.data = result.data;
+        state.preserveScroll = true;
         render();
       }
       const liveBtn = (btnId && $(btnId)) || (btn && document.body.contains(btn) ? btn : null);
@@ -183,6 +197,45 @@
         btn.textContent = original;
       }
       throw err;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function runOptimistic(button, applyLocal, work, successText) {
+    if (!API.isLive()) return runSave(button, work, successText.indexOf("บันทึกสำเร็จ") >= 0 ? successText : "บันทึกสำเร็จ ✓");
+    const previous = snapshotData();
+    const btn = typeof button === "string" ? $(button) : button;
+    const original = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add("is-saving");
+      btn.textContent = "กำลังบันทึก...";
+    }
+    try {
+      applyLocal();
+      setSaving(true);
+      state.preserveScroll = true;
+      render();
+      const result = await work();
+      if (result && result.data) state.data = result.data;
+      toast(successText || "✓ บันทึกแล้ว");
+      state.preserveScroll = true;
+      render();
+      return result;
+    } catch (err) {
+      state.data = previous;
+      state.preserveScroll = true;
+      render();
+      toast("บันทึกไม่สำเร็จ: " + (err && err.message ? err.message : String(err)), true, true);
+      if (btn && document.body.contains(btn)) {
+        btn.disabled = false;
+        btn.classList.remove("is-saving");
+        btn.textContent = original;
+      }
+      throw err;
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -332,8 +385,17 @@
     $("pageSub").textContent = current.sub;
     const live = API.isLive();
     const pill = $("modePill");
-    pill.className = "pill " + (live ? "live" : "demo");
-    pill.innerHTML = '<span class="dot"></span>' + (live ? "เชื่อมต่อ Google Sheets แล้ว" : "โหมดทดลอง");
+    let label = live ? "เชื่อมต่อ Google Sheets แล้ว" : "โหมดทดลอง";
+    let cls = live ? "live" : "demo";
+    if (live && state.syncing) {
+      label = "กำลังซิงค์...";
+      cls = "sync";
+    } else if (state.saving) {
+      label = "กำลังบันทึก...";
+      cls = live ? "sync" : "demo";
+    }
+    pill.className = "pill " + cls;
+    pill.innerHTML = '<span class="dot"></span>' + label;
   }
 
   function kpiCard(label, value, hint, tone, icon) {
@@ -1547,19 +1609,31 @@
             return;
           }
         }
-        runSave(null, function () {
+        runOptimistic(null, function () {
+          const plan = (state.data.dailyPlans || []).find(function (p) { return p.id === id; });
+          if (!plan) return;
+          plan.status = status;
+          if (blockerNote != null) plan.blockerNote = blockerNote;
+          plan.updatedAt = new Date().toISOString();
+        }, function () {
           const payload = { id: id, status: status };
           if (blockerNote != null) payload.blockerNote = blockerNote;
           return API.mutate("updateDailyPlanStatus", payload);
-        }, "บันทึกสำเร็จ ✓ อัปเดตสถานะแผนงานแล้ว").catch(function () { render(); });
+        }, "✓ บันทึกแล้ว · อัปเดตสถานะแผนงาน").catch(function () {});
       });
     });
     $("view").querySelectorAll("[data-plan-blocker]").forEach(function (input) {
       input.addEventListener("change", function () {
         const id = input.getAttribute("data-plan-blocker");
-        runSave(null, function () {
+        runOptimistic(null, function () {
+          const plan = (state.data.dailyPlans || []).find(function (p) { return p.id === id; });
+          if (!plan) return;
+          plan.status = "delayed";
+          plan.blockerNote = input.value.trim();
+          plan.updatedAt = new Date().toISOString();
+        }, function () {
           return API.mutate("updateDailyPlanStatus", { id: id, status: "delayed", blockerNote: input.value.trim() });
-        }, "บันทึกสำเร็จ ✓ บันทึกหมายเหตุติดปัญหาแล้ว").catch(function () {});
+        }, "✓ บันทึกแล้ว · หมายเหตุติดปัญหา").catch(function () {});
       });
     });
     $("view").querySelectorAll("[data-plan-progress]").forEach(function (btn) {
@@ -1683,6 +1757,7 @@
   }
 
   function render() {
+    const y = window.scrollY;
     destroyCharts();
     renderNav();
     const view = $("view");
@@ -1706,6 +1781,10 @@
     if (state.view === "finance") drawFinanceCharts();
     if (state.view === "plans") drawPlanCharts();
     bindView();
+    if (state.preserveScroll) {
+      window.scrollTo(0, y);
+      state.preserveScroll = false;
+    }
   }
 
   async function saveAttendance(workerId, patch) {
@@ -1893,9 +1972,24 @@
     });
     $("view").querySelectorAll("[data-toggle-ms]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        runSave(btn, function () {
-          return API.mutate("toggleMilestone", { id: btn.getAttribute("data-toggle-ms") });
-        }, "บันทึกสำเร็จ ✓ อัปเดตงวดงานแล้ว").catch(function () {});
+        const msId = btn.getAttribute("data-toggle-ms");
+        runOptimistic(btn, function () {
+          const ms = (state.data.milestones || []).find(function (m) { return m.id === msId; });
+          if (!ms) return;
+          const paid = ms.status !== "paid";
+          ms.status = paid ? "paid" : "pending";
+          ms.paidAt = paid ? today() : "";
+          const contract = (state.data.contracts || []).find(function (c) { return c.id === ms.contractId; });
+          if (contract) {
+            const all = (state.data.milestones || []).filter(function (m) { return m.contractId === contract.id; });
+            const done = all.filter(function (m) { return m.status === "paid"; });
+            contract.paidAmount = done.reduce(function (s, m) { return s + (Number(m.amount) || 0); }, 0);
+            contract.progress = all.length ? Math.round((done.length / all.length) * 100) : contract.progress;
+            contract.status = all.length && done.length === all.length ? "completed" : "active";
+          }
+        }, function () {
+          return API.mutate("toggleMilestone", { id: msId });
+        }, "✓ บันทึกแล้ว · อัปเดตงวดงาน").catch(function () {});
       });
     });
     const saveVo = $("saveVo");
@@ -2028,9 +2122,15 @@
     });
     $("view").querySelectorAll("[data-settle-tx]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        runSave(btn, function () {
-          return API.mutate("updateTransactionStatus", { id: btn.getAttribute("data-settle-tx"), status: "settled" });
-        }, "บันทึกสำเร็จ ✓ ตัดยอดรายการแล้ว").catch(function () {});
+        const txId = btn.getAttribute("data-settle-tx");
+        runOptimistic(btn, function () {
+          const tx = (state.data.transactions || []).find(function (t) { return t.id === txId; });
+          if (!tx) return;
+          tx.status = "settled";
+          tx.updatedAt = new Date().toISOString();
+        }, function () {
+          return API.mutate("updateTransactionStatus", { id: txId, status: "settled" });
+        }, "✓ บันทึกแล้ว · ตัดยอดรายการ").catch(function () {});
       });
     });
     $("view").querySelectorAll("[data-del-tx]").forEach(function (btn) {
@@ -2106,9 +2206,14 @@
     });
     $("view").querySelectorAll("[data-toggle-cat]").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        runSave(btn, function () {
-          return API.mutate("toggleCategoryActive", { id: btn.getAttribute("data-toggle-cat") });
-        }, "บันทึกสำเร็จ ✓ อัปเดตสถานะหมวดหมู่แล้ว").catch(function () {});
+        const catId = btn.getAttribute("data-toggle-cat");
+        runOptimistic(btn, function () {
+          const cat = (state.data.categories || []).find(function (c) { return c.id === catId; });
+          if (!cat || cat.isSystem) return;
+          cat.active = cat.active === false;
+        }, function () {
+          return API.mutate("toggleCategoryActive", { id: catId });
+        }, "✓ บันทึกแล้ว · อัปเดตสถานะหมวดหมู่").catch(function () {});
       });
     });
   }
@@ -2179,14 +2284,17 @@
         const rate = row.querySelector("[data-rate]").value;
         const teamId = row.querySelector("[data-move]").value;
         const team = teamById(teamId);
-        runSave(btn, function () {
+        runOptimistic(btn, function () {
+          const worker = workerById(id);
+          if (!worker) return;
+          worker.dailyRate = Number(rate) || 0;
+          worker.teamId = teamId;
+          (state.data.teams || []).forEach(function (t) {
+            t.headcount = (state.data.workers || []).filter(function (w) { return w.teamId === t.id && w.active !== false; }).length;
+          });
+        }, function () {
           return API.mutate("updateWorker", { id: id, name: name, dailyRate: Number(rate) || 0, teamId: teamId });
-        }, "บันทึกสำเร็จ ✓ " + name + " · " + baht(rate) + " · " + (team ? team.name : "ไม่ระบุทีม"), function (result) {
-          state.data = result.data;
-          render();
-          const again = $("view").querySelector('[data-save-worker="' + id + '"]');
-          if (again) flashSaved(again, again.closest("tr"));
-        }).catch(function () {});
+        }, "✓ บันทึกแล้ว · " + name + " · " + baht(rate) + " · " + (team ? team.name : "ไม่ระบุทีม")).catch(function () {});
       });
     });
   }
@@ -2304,6 +2412,25 @@
     if (NAV.some(function (n) { return n.id === hash; })) state.view = hash;
     state.attendanceDate = today();
     state.planDate = todayBangkok();
+    if (API.isLive()) {
+      const cached = API.loadLiveCache();
+      if (cached && cached.workers) {
+        state.data = cached;
+        state.loading = false;
+        state.syncing = true;
+        state.error = "";
+        render();
+        try {
+          state.data = await API.loadAll();
+          state.error = "";
+        } catch (err) {
+          toast(err.message, true, true);
+        }
+        state.syncing = false;
+        render();
+        return;
+      }
+    }
     await reloadData();
   }
 
