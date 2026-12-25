@@ -65,6 +65,7 @@
     rateTeamId: "",
     rateDrafts: {},
     otDraft: null,
+    setupTab: "registry",
     dirQuery: "",
     dirTeam: "",
     dirType: "",
@@ -932,7 +933,7 @@
           ? '<div class="field"><label>จากวันที่</label><input id="payStart" type="date" value="' + esc(range.start) + '"></div>' +
             '<div class="field"><label>ถึงวันที่</label><input id="payEnd" type="date" value="' + esc(range.end) + '"></div>'
           : "") +
-        '<button class="btn sm" data-go="setup" data-focus="otSettingsCard" type="button">แก้เรทในหน้าฐานข้อมูล</button>' +
+        '<button class="btn sm" data-go="setup" data-setup-tab="ot" data-focus="otSettingsCard" type="button">แก้เรทในหน้าฐานข้อมูล</button>' +
       '</div><p class="note" style="margin:10px 0 0">' + esc(range.label) + " · " + esc(range.start) + " ถึง " + esc(range.end) + "</p></section>" +
       '<section class="grid kpi-grid">' +
         kpiCard("ค่าแรงปกติ + OT", money(totals.base + totals.otPay), "OT " + totals.otHours + " ชม. · " + money(totals.otPay), "amber", "฿") +
@@ -1442,7 +1443,14 @@
       return true;
     });
 
-    return (
+    if (!state.setupTab) state.setupTab = "registry";
+    const toolbar = '<section class="card"><div class="subtabs">' +
+      [["registry", "เพิ่มงาน / คนงาน & ทะเบียน"], ["ot", "ตั้งค่าเรท OT กลาง"], ["rates", "อัตราค่าแรงและเรท OT รายคน"]].map(function (t) {
+        return '<button class="btn sm' + (state.setupTab === t[0] ? " on" : "") + '" data-setup-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
+      }).join("") +
+      "</div></section>";
+
+    const otHtml =
       '<section class="card" id="otSettingsCard"><div class="card-head"><h2>ตั้งค่าเรท OT กลาง</h2><span class="note">ใช้สูตรเดียวกันทั้งเช็กชื่อ วงเงินเบิก และสรุปจ่ายค่าแรง</span></div>' +
         '<div class="form-grid">' +
           '<div class="field"><label>วิธีคิด OT</label><select id="otMode"><option value="multiplier"' + (settings.mode !== "fixed" ? " selected" : "") + '>ตัวคูณจากค่าแรงรายวัน ÷ ชม./วัน</option><option value="fixed"' + (settings.mode === "fixed" ? " selected" : "") + ">เหมาจ่ายบาท/ชม.</option></select></div>" +
@@ -1460,12 +1468,14 @@
           const twoPay = MockData.roundMoney(2 * hourly, settings.rounding);
           return "<div><strong>" + baht(rate) + "/วัน</strong><div class='note'>OT/ชม. " + moneyPreview(hourly, settings) + " · OT 2 ชม. " + moneyPreview(twoPay, settings) + "</div></div>";
         }).join("") + "</div>" +
-        '<div class="save-bar"><button class="btn finance-new-btn" id="saveOtSettings" type="button">บันทึกเรท OT กลาง</button></div></section>' +
+        '<div class="save-bar"><button class="btn finance-new-btn" id="saveOtSettings" type="button">บันทึกเรท OT กลาง</button></div></section>';
+
+    const ratesHtml =
       '<section class="card" id="workerRatesCard"><div class="card-head"><h2>อัตราค่าแรงและเรท OT รายคน</h2><span class="note num">' + rateWorkers.length + " คน</span></div>" +
         '<div class="dir-filters"><input class="search" id="rateQuery" placeholder="ค้นหาชื่อ รหัส หรือตำแหน่ง" value="' + esc(state.rateQuery) + '">' +
         '<select class="control" id="rateTeam"><option value="">ทุกทีม</option>' + teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.rateTeamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
         '<div class="save-bar"><button class="btn finance-new-btn" id="saveWorkerRates" type="button">บันทึกค่าแรงและเรท OT รายคน</button></div>' +
-        '<div class="table-wrap" style="margin-top:12px"><table class="compact rate-table"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ทีม</th><th>ค่าแรง/วัน</th><th>สูตร OT ที่ใช้</th><th>เรท OT/ชม.</th><th>OT 3 ชม.</th></tr></thead><tbody>' +
+        '<div class="table-wrap rate-scroll" style="margin-top:12px"><table class="compact rate-table"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ทีม</th><th>ค่าแรง/วัน</th><th>สูตร OT ที่ใช้</th><th>เรท OT/ชม.</th><th>OT 3 ชม.</th></tr></thead><tbody>' +
           rateWorkers.map(function (w) {
             const team = teamById(w.teamId);
             const draft = state.rateDrafts[w.id] || {};
@@ -1480,7 +1490,9 @@
               MockData.otRuleOptions.map(function (opt) { return '<option value="' + opt.id + '"' + (otRule === opt.id ? " selected" : "") + ">" + esc(opt.label) + "</option>"; }).join("") +
               "</select></td><td class='num'>" + moneyPreview(hourly, settings) + "</td><td class='num'>" + moneyPreview(ot3, settings) + "</td></tr>";
           }).join("") +
-        "</tbody></table></div></section>" +
+        "</tbody></table></div></section>";
+
+    const registryHtml =
       '<section class="grid two-col"><article class="card" id="jobForm"><div class="card-head"><h2>เพิ่มงาน / ไซต์ / สัญญาใหม่</h2></div><div class="form-grid">' +
         '<div class="field"><label>ประเภทงาน</label><select id="jobType"><option value="construction">ก่อสร้าง</option><option value="daily">รายวัน</option><option value="contract">งานเหมา</option></select></div>' +
         '<div class="field"><label>ชื่องาน</label><input id="jobName" placeholder="เช่น บ้านพักอาศัย บางนา"></div>' +
@@ -1522,8 +1534,12 @@
           }).join("") +
         "</tbody></table></div>" +
         (dir.length > 80 ? '<p class="note">แสดง 80 คนแรกจาก ' + dir.length + " คน ใช้ช่องค้นหาเพื่อเจาะจง</p>" : "") +
-      "</section>"
-    );
+      "</section>";
+
+    let body = registryHtml;
+    if (state.setupTab === "ot") body = otHtml;
+    if (state.setupTab === "rates") body = ratesHtml;
+    return toolbar + body;
   }
 
   const PLAN_STATUSES = [
@@ -2166,9 +2182,15 @@
     view.querySelectorAll("[data-go]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         state.view = btn.getAttribute("data-go");
+        const setupTab = btn.getAttribute("data-setup-tab");
+        const focus = btn.getAttribute("data-focus");
+        if (state.view === "setup") {
+          if (setupTab) state.setupTab = setupTab;
+          else if (focus === "otSettingsCard") state.setupTab = "ot";
+          else if (focus === "jobForm" || focus === "workerForm") state.setupTab = "registry";
+        }
         location.hash = state.view;
         render();
-        const focus = btn.getAttribute("data-focus");
         if (focus && $(focus)) $(focus).scrollIntoView({ behavior: "smooth", block: "start" });
       });
     });
@@ -2669,7 +2691,28 @@
     });
   }
 
+  function captureSetupDrafts() {
+    if ($("otMode")) state.otDraft = readOtDraftFromForm();
+    $("view").querySelectorAll("[data-rate-draft]").forEach(function (input) {
+      const id = input.getAttribute("data-rate-draft");
+      state.rateDrafts[id] = state.rateDrafts[id] || {};
+      state.rateDrafts[id].dailyRate = input.value;
+    });
+    $("view").querySelectorAll("[data-ot-rule]").forEach(function (sel) {
+      const id = sel.getAttribute("data-ot-rule");
+      state.rateDrafts[id] = state.rateDrafts[id] || {};
+      state.rateDrafts[id].otRule = sel.value;
+    });
+  }
+
   function bindSetup() {
+    $("view").querySelectorAll("[data-setup-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        captureSetupDrafts();
+        state.setupTab = btn.getAttribute("data-setup-tab");
+        render();
+      });
+    });
     ["otMode", "otMultiplier", "otHoursDay", "otFixedRate", "otRounding"].forEach(function (id) {
       if ($(id)) $(id).addEventListener("input", function () {
         state.otDraft = readOtDraftFromForm();
@@ -2744,7 +2787,7 @@
         render();
       }).catch(function () {});
     });
-    $("saveJob").addEventListener("click", function () {
+    if ($("saveJob")) $("saveJob").addEventListener("click", function () {
       const name = $("jobName").value.trim();
       if (!name) return toast("กรุณาใส่ชื่องาน", true, true);
       runSave(this, function () {
@@ -2760,7 +2803,7 @@
         });
       }, "บันทึกสำเร็จ ✓ เพิ่มงาน " + name).catch(function () {});
     });
-    $("saveWorker").addEventListener("click", function () {
+    if ($("saveWorker")) $("saveWorker").addEventListener("click", function () {
       const name = $("wkName").value.trim();
       if (!name) return toast("กรุณาใส่ชื่อคนงาน", true, true);
       runSave(this, function () {
@@ -2773,15 +2816,15 @@
         });
       }, "บันทึกสำเร็จ ✓ เพิ่มคนงาน " + name).catch(function () {});
     });
-    $("bulkTeam").addEventListener("change", function () { state.bulkTeamId = this.value; });
-    $("bulkText").addEventListener("input", function () {
+    if ($("bulkTeam")) $("bulkTeam").addEventListener("change", function () { state.bulkTeamId = this.value; });
+    if ($("bulkText")) $("bulkText").addEventListener("input", function () {
       state.bulkText = this.value;
       const pos = this.selectionStart;
       render();
       const el = $("bulkText");
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
-    $("saveBulk").addEventListener("click", function () {
+    if ($("saveBulk")) $("saveBulk").addEventListener("click", function () {
       const rows = parseBulk(state.bulkText).filter(function (r) { return r.ok; });
       if (!rows.length) return toast("ยังไม่มีรายชื่อที่นำเข้าได้", true, true);
       runSave(this, function () {
@@ -2792,15 +2835,15 @@
         render();
       }).catch(function () {});
     });
-    $("dirQuery").addEventListener("input", function () {
+    if ($("dirQuery")) $("dirQuery").addEventListener("input", function () {
       state.dirQuery = this.value;
       const pos = this.selectionStart;
       render();
       const el = $("dirQuery");
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
-    $("dirTeam").addEventListener("change", function () { state.dirTeam = this.value; render(); });
-    $("dirType").addEventListener("change", function () { state.dirType = this.value; render(); });
+    if ($("dirTeam")) $("dirTeam").addEventListener("change", function () { state.dirTeam = this.value; render(); });
+    if ($("dirType")) $("dirType").addEventListener("change", function () { state.dirType = this.value; render(); });
     $("view").querySelectorAll("[data-save-worker]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         const row = btn.closest("tr");
@@ -2854,7 +2897,9 @@
     document.body.addEventListener("click", function (ev) {
       const navBtn = ev.target.closest("[data-view]");
       if (navBtn && (navBtn.closest("#sideNav") || navBtn.closest("#bottomNav"))) {
-        state.view = navBtn.getAttribute("data-view");
+        const nextView = navBtn.getAttribute("data-view");
+        if (nextView === "setup" && state.view !== "setup") state.setupTab = "registry";
+        state.view = nextView;
         location.hash = state.view;
         $("sidebar").classList.remove("open");
         $("drawerBack").classList.remove("open");
@@ -2870,6 +2915,14 @@
       $("drawerBack").classList.remove("open");
     });
     $("settingsBtn").addEventListener("click", openSettings);
+    if ($("goOtSettingsBtn")) $("goOtSettingsBtn").addEventListener("click", function () {
+      closeSettings();
+      state.view = "setup";
+      state.setupTab = "ot";
+      location.hash = "setup";
+      render();
+      if ($("otSettingsCard")) $("otSettingsCard").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
     $("closeSettingsBtn").addEventListener("click", closeSettings);
     $("settingsModal").addEventListener("click", function (ev) { if (ev.target === $("settingsModal")) closeSettings(); });
     $("closeLightboxBtn").addEventListener("click", closeLightbox);
@@ -2925,6 +2978,7 @@
     window.addEventListener("hashchange", function () {
       const id = (location.hash || "#overview").slice(1);
       if (NAV.some(function (n) { return n.id === id; })) {
+        if (id === "setup" && state.view !== "setup") state.setupTab = "registry";
         state.view = id;
         render();
       }
