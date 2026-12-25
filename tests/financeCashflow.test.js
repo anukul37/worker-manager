@@ -162,7 +162,8 @@ assert(seed.categories.some(function (c) { return c.name === "จ่ายค่
 const gas = fs.readFileSync(path.join(__dirname, "..", "gas", "Code.gs"), "utf8");
 assert(gas.indexOf("function upsertPayrollPayoutTransactions_(payoutId)") >= 0, "Apps Script should sync payroll payouts into finance");
 assert(gas.indexOf("function purgeLaborAccrualTransactions_()") >= 0, "Apps Script should purge leftover wage and bonus accrual rows");
-assert(gas.indexOf('category: "จ่ายค่าแรง"') >= 0, "Apps Script payout rows should use the payroll category");
+assert(gas.indexOf('financeCategoryName_("CAT-EX-09", "จ่ายค่าแรง")') >= 0, "Apps Script payout rows should use the payroll category");
 assert(gas.indexOf("financeCashflowNeedsSync_") >= 0, "Apps Script should migrate old finance rows when loading data");
+assert(gas.indexOf('title: "จ่ายค่าแรง " + name') >= 0, "Apps Script payout rows should be split per worker");
 
 console.log("financeCashflow tests passed:", passed);

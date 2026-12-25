@@ -177,34 +177,49 @@ function setupDatabase() {
 function seedFinanceDefaults_() {
   var now = new Date().toISOString();
   if (!readSheetSafe_("Categories").length) {
-    appendRows_("Categories", [
-      ["CAT-IN-01", "รับเงินงวดงาน", "income", true, true, 1, now],
-      ["CAT-IN-02", "เงินมัดจำโครงการ", "income", false, true, 2, now],
-      ["CAT-IN-03", "งานเพิ่ม (VO)", "income", true, true, 3, now],
-      ["CAT-IN-04", "รับคืนเงินเบิก", "income", false, true, 4, now],
-      ["CAT-IN-05", "รายรับอื่น", "income", false, true, 5, now],
-      ["CAT-EX-01", "วัสดุก่อสร้าง", "expense", false, true, 1, now],
-      ["CAT-EX-02", "ค่าแรงรายวัน / OT", "expense", true, true, 2, now],
-      ["CAT-EX-03", "เงินเบิกรายคน", "expense", true, true, 3, now],
-      ["CAT-EX-04", "จ่ายงวดทีมเหมา", "expense", true, true, 4, now],
-      ["CAT-EX-05", "ค่าเครื่องจักร / ขนส่ง", "expense", false, true, 5, now],
-      ["CAT-EX-06", "ค่าดำเนินการหน้างาน", "expense", false, true, 6, now],
-      ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, true, 7, now],
-      ["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, true, 8, now],
-      ["CAT-EX-09", "จ่ายค่าแรง", "expense", true, true, 9, now]
-    ]);
+    var storedCats = parseJson_(getMeta_("financeCategories"), []);
+    if (Array.isArray(storedCats) && storedCats.length) {
+      appendRows_("Categories", storedCats.map(function (c) {
+        return [c.id, c.name, c.type, c.isSystem === true || String(c.isSystem) === "true", c.active !== false && String(c.active) !== "false", num_(c.sortOrder), c.createdAt || now];
+      }));
+    } else {
+      appendRows_("Categories", [
+        ["CAT-IN-01", "รับเงินงวดงาน", "income", true, true, 1, now],
+        ["CAT-IN-02", "เงินมัดจำโครงการ", "income", false, true, 2, now],
+        ["CAT-IN-03", "งานเพิ่ม (VO)", "income", true, true, 3, now],
+        ["CAT-IN-04", "รับคืนเงินเบิก", "income", false, true, 4, now],
+        ["CAT-IN-05", "รายรับอื่น", "income", false, true, 5, now],
+        ["CAT-EX-01", "วัสดุก่อสร้าง", "expense", false, true, 1, now],
+        ["CAT-EX-02", "ค่าแรงรายวัน / OT", "expense", true, true, 2, now],
+        ["CAT-EX-03", "เงินเบิกรายคน", "expense", true, true, 3, now],
+        ["CAT-EX-04", "จ่ายงวดทีมเหมา", "expense", true, true, 4, now],
+        ["CAT-EX-05", "ค่าเครื่องจักร / ขนส่ง", "expense", false, true, 5, now],
+        ["CAT-EX-06", "ค่าดำเนินการหน้างาน", "expense", false, true, 6, now],
+        ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, true, 7, now],
+        ["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, true, 8, now],
+        ["CAT-EX-09", "จ่ายค่าแรง", "expense", true, true, 9, now]
+      ]);
+    }
   } else {
     ensureBonusCategory_();
     ensurePayrollCategory_();
   }
   if (!readSheetSafe_("Accounts").length) {
-    appendRows_("Accounts", [
-      ["ACC-01", "โอนบัญชีบริษัท", "bank", 0, true, now],
-      ["ACC-02", "เงินสดย่อยหน้างาน", "cash", 0, true, now],
-      ["ACC-03", "พร้อมเพย์", "promptpay", 0, true, now],
-      ["ACC-04", "เช็คธนาคาร", "cheque", 0, true, now]
-    ]);
+    var storedAcc = parseJson_(getMeta_("financeAccounts"), []);
+    if (Array.isArray(storedAcc) && storedAcc.length) {
+      appendRows_("Accounts", storedAcc.map(function (a) {
+        return [a.id, a.name, a.type || "bank", num_(a.openingBalance), a.active !== false && String(a.active) !== "false", a.createdAt || now];
+      }));
+    } else {
+      appendRows_("Accounts", [
+        ["ACC-01", "โอนบัญชีบริษัท", "bank", 0, true, now],
+        ["ACC-02", "เงินสดย่อยหน้างาน", "cash", 0, true, now],
+        ["ACC-03", "พร้อมเพย์", "promptpay", 0, true, now],
+        ["ACC-04", "เช็คธนาคาร", "cheque", 0, true, now]
+      ]);
+    }
   }
+  persistFinanceListsMeta_();
 }
 
 function seedSampleData() {
@@ -494,7 +509,9 @@ function dispatchWrite_(action, req) {
   if (action === "deleteTransaction") return deleteTransaction_(req);
   if (action === "saveCategory") return saveCategory_(req);
   if (action === "toggleCategoryActive") return toggleCategoryActive_(req);
+  if (action === "deleteCategory") return deleteCategory_(req);
   if (action === "saveAccount") return saveAccount_(req);
+  if (action === "deleteAccount") return deleteAccount_(req);
   if (action === "syncAutoTransactions") return syncAutoTransactions_();
   if (action === "saveDailyPlan") return saveDailyPlan_(req);
   if (action === "updateDailyPlanStatus") return updateDailyPlanStatus_(req);
@@ -698,8 +715,8 @@ function getAllData_() {
     advances: mappedCollection_("advances"),
     teamLogs: mappedCollection_("teamLogs"),
     transactions: mappedCollection_("transactions"),
-    categories: mappedCollection_("categories"),
-    accounts: mappedCollection_("accounts"),
+    categories: loadFinanceCategories_(),
+    accounts: loadFinanceAccounts_(),
     dailyPlans: mappedCollection_("dailyPlans"),
     bonuses: mappedCollection_("bonuses"),
     payrollPayouts: mappedCollection_("payrollPayouts"),
@@ -784,6 +801,8 @@ function touchResultIds_(action, result) {
     if (action === "saveTransaction" || action === "updateTransaction" || action === "updateTransactionStatus") touch_("transactions", result.id);
     if (action === "saveCategory" || action === "toggleCategoryActive") touch_("categories", result.id);
     if (action === "saveAccount") touch_("accounts", result.id);
+    if (action === "deleteCategory") touchRemove_("categories", result.id);
+    if (action === "deleteAccount") touchRemove_("accounts", result.id);
     if (action === "toggleMilestone") touch_("milestones", result.id);
     if (action === "deleteBonus" || action === "deleteDailyPlan" || action === "deleteTransaction") {
       /* already removed */
@@ -1255,22 +1274,101 @@ function deleteTransaction_(req) {
   throw new Error("ไม่พบรายการ");
 }
 
+function persistFinanceListsMeta_() {
+  setMeta_("financeCategories", JSON.stringify(mappedCollection_("categories")));
+  setMeta_("financeAccounts", JSON.stringify(mappedCollection_("accounts")));
+}
+
+function loadFinanceCategories_() {
+  var rows = mappedCollection_("categories");
+  if (rows.length) return rows;
+  var stored = parseJson_(getMeta_("financeCategories"), []);
+  return Array.isArray(stored) ? stored : [];
+}
+
+function loadFinanceAccounts_() {
+  var rows = mappedCollection_("accounts");
+  if (rows.length) return rows;
+  var stored = parseJson_(getMeta_("financeAccounts"), []);
+  return Array.isArray(stored) ? stored : [];
+}
+
+function financeCategoryName_(id, fallback) {
+  var name = fallback;
+  loadFinanceCategories_().forEach(function (cat) {
+    if (String(cat.id) === String(id) && cat.name) name = cat.name;
+  });
+  return name;
+}
+
+function financeAccountId_(preferred) {
+  var accounts = loadFinanceAccounts_();
+  var i;
+  for (i = 0; i < accounts.length; i++) {
+    if (String(accounts[i].id) === String(preferred) && String(accounts[i].active) !== "false") return accounts[i].id;
+  }
+  for (i = 0; i < accounts.length; i++) {
+    if (String(accounts[i].active) !== "false") return accounts[i].id;
+  }
+  return preferred || "ACC-01";
+}
+
+function categoryNameInUse_(name) {
+  return readSheetSafe_("Transactions").some(function (tx) { return String(tx.category || "") === String(name || ""); });
+}
+
+function accountIdInUse_(id) {
+  var usedTx = readSheetSafe_("Transactions").some(function (tx) { return String(tx.accountId || "") === String(id); });
+  var usedPay = readSheetSafe_("PayrollPayouts").some(function (p) { return String(p.accountId || "") === String(id); });
+  return usedTx || usedPay;
+}
+
+function renameCategoryOnTransactions_(oldName, newName) {
+  if (!oldName || oldName === newName || !sheetExists_("Transactions")) return;
+  var values = sheetValues_("Transactions");
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][4] || "") !== String(oldName)) continue;
+    var rowValues = values[i].slice();
+    while (rowValues.length < SHEETS.Transactions.length) rowValues.push("");
+    rowValues[4] = newName;
+    rowValues[17] = new Date().toISOString();
+    writeRow_("Transactions", i + 1, rowValues);
+    touch_("transactions", rowValues[0]);
+  }
+  invalidateSheet_("Transactions");
+}
+
 function saveCategory_(req) {
   ensureFinanceSheets_();
   var name = String(req.name || "").trim();
   if (!name) throw new Error("กรุณาใส่ชื่อหมวดหมู่");
-  var type = req.type === "income" ? "income" : "expense";
   var rows = readSheet_("Categories");
   var requestedCat = String(req.id || "").trim();
-  if (requestedCat && findRowIndexById_("Categories", requestedCat) >= 0) {
-    return { id: requestedCat, name: name, type: type, duplicate: true };
-  }
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].name) === name && String(rows[i].type) === type) throw new Error("มีหมวดหมู่นี้อยู่แล้ว");
+  var existingIndex = requestedCat ? findRowIndexById_("Categories", requestedCat) : -1;
+  var existing = existingIndex >= 0 ? rows.filter(function (r) { return String(r.id) === requestedCat; })[0] : null;
+  var type = req.type === "income" || req.type === "expense" ? req.type : (existing ? existing.type : "expense");
+  var clash = rows.some(function (r) {
+    return String(r.name) === name && String(r.type) === String(type) && String(r.id) !== requestedCat;
+  });
+  if (clash) throw new Error("มีหมวดหมู่นี้อยู่แล้ว");
+  if (existing) {
+    var values = sheetValues_("Categories");
+    var rowValues = values[existingIndex].slice();
+    while (rowValues.length < SHEETS.Categories.length) rowValues.push("");
+    var oldName = String(rowValues[1] || "");
+    rowValues[1] = name;
+    rowValues[2] = type;
+    if (req.active != null) rowValues[4] = req.active;
+    writeRow_("Categories", existingIndex + 1, rowValues);
+    touch_("categories", requestedCat);
+    if (oldName !== name) renameCategoryOnTransactions_(oldName, name);
+    persistFinanceListsMeta_();
+    return { id: requestedCat, name: name, type: type };
   }
   var id = requestedCat || uid_("CAT");
-  appendRows_("Categories", [[id, name, type, false, true, rows.filter(function (r) { return r.type === type; }).length + 1, new Date().toISOString()]]);
+  appendRows_("Categories", [[id, name, type, false, req.active !== false, rows.filter(function (r) { return r.type === type; }).length + 1, new Date().toISOString()]]);
   touch_("categories", id);
+  persistFinanceListsMeta_();
   return { id: id, name: name, type: type };
 }
 
@@ -1278,39 +1376,80 @@ function toggleCategoryActive_(req) {
   var values = sheetValues_("Categories");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(req.id)) {
-      if (String(values[i][3]) === "true" || values[i][3] === true) throw new Error("หมวดหมู่อัตโนมัติถูกล็อกไว้");
       var next = req.active != null ? req.active : !(String(values[i][4]) !== "false");
       var rowValues = values[i].slice();
       while (rowValues.length < SHEETS.Categories.length) rowValues.push("");
       rowValues[4] = next;
       writeRow_("Categories", i + 1, rowValues);
       touch_("categories", req.id);
+      persistFinanceListsMeta_();
       return { id: req.id, active: next };
     }
   }
   throw new Error("ไม่พบหมวดหมู่");
 }
 
+function deleteCategory_(req) {
+  ensureFinanceSheets_();
+  var values = sheetValues_("Categories");
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) !== String(req.id)) continue;
+    if (String(values[i][3]) === "true" || values[i][3] === true) throw new Error("ลบหมวดหมู่เริ่มต้นไม่ได้ แต่เปลี่ยนชื่อได้");
+    if (categoryNameInUse_(values[i][1])) throw new Error("ลบได้เฉพาะหมวดหมู่ที่ยังไม่มีรายการ");
+    sheet_("Categories").deleteRow(i + 1);
+    invalidateSheet_("Categories");
+    touchRemove_("categories", req.id);
+    persistFinanceListsMeta_();
+    return { id: req.id };
+  }
+  throw new Error("ไม่พบหมวดหมู่");
+}
+
 function saveAccount_(req) {
   ensureFinanceSheets_();
-  var id = req.id || uid_("ACC");
+  var name = String(req.name || "").trim();
+  if (!name) throw new Error("กรุณาใส่ชื่อบัญชี");
+  var id = String(req.id || "").trim() || uid_("ACC");
   var values = sheetValues_("Accounts");
+  var clash = false;
+  for (var c = 1; c < values.length; c++) {
+    if (String(values[c][1]) === name && String(values[c][0]) !== id) clash = true;
+  }
+  if (clash) throw new Error("มีบัญชีนี้อยู่แล้ว");
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]) === String(id)) {
       var rowValues = values[i].slice();
       while (rowValues.length < SHEETS.Accounts.length) rowValues.push("");
-      rowValues[1] = req.name || values[i][1];
+      rowValues[1] = name;
       if (req.type) rowValues[2] = req.type;
       if (req.openingBalance != null) rowValues[3] = num_(req.openingBalance);
       if (req.active != null) rowValues[4] = req.active;
       writeRow_("Accounts", i + 1, rowValues);
       touch_("accounts", id);
-      return { id: id };
+      persistFinanceListsMeta_();
+      return { id: id, name: name };
     }
   }
-  appendRows_("Accounts", [[id, req.name || "", req.type || "bank", num_(req.openingBalance), req.active !== false, new Date().toISOString()]]);
+  appendRows_("Accounts", [[id, name, req.type || "bank", num_(req.openingBalance), req.active !== false, new Date().toISOString()]]);
   touch_("accounts", id);
-  return { id: id };
+  persistFinanceListsMeta_();
+  return { id: id, name: name };
+}
+
+function deleteAccount_(req) {
+  ensureFinanceSheets_();
+  var values = sheetValues_("Accounts");
+  if (values.length <= 2) throw new Error("ต้องเหลือบัญชีอย่างน้อย 1 บัญชี");
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) !== String(req.id)) continue;
+    if (accountIdInUse_(req.id)) throw new Error("ลบได้เฉพาะบัญชีที่ยังไม่มีรายการ");
+    sheet_("Accounts").deleteRow(i + 1);
+    invalidateSheet_("Accounts");
+    touchRemove_("accounts", req.id);
+    persistFinanceListsMeta_();
+    return { id: req.id };
+  }
+  throw new Error("ไม่พบบัญชี");
 }
 
 var DAILY_PLAN_STATUSES = ["planned", "doing", "done", "delayed"];
@@ -1487,7 +1626,7 @@ function ensurePayrollSchema_() {
 function ensureBonusCategory_() {
   if (!sheetExists_("Categories")) return;
   var rows = readSheetSafe_("Categories");
-  var exists = rows.some(function (c) { return String(c.name) === "เงินเพิ่มพิเศษ" && String(c.type) === "expense"; });
+  var exists = rows.some(function (c) { return String(c.id) === "CAT-EX-08" || (String(c.name) === "เงินเพิ่มพิเศษ" && String(c.type) === "expense"); });
   if (exists) return;
   appendRows_("Categories", [["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, true, 8, new Date().toISOString()]]);
   touch_("categories", "CAT-EX-08");
@@ -1496,7 +1635,7 @@ function ensureBonusCategory_() {
 function ensurePayrollCategory_() {
   if (!sheetExists_("Categories")) return;
   var rows = readSheetSafe_("Categories");
-  var exists = rows.some(function (c) { return String(c.name) === "จ่ายค่าแรง" && String(c.type) === "expense"; });
+  var exists = rows.some(function (c) { return String(c.id) === "CAT-EX-09" || (String(c.name) === "จ่ายค่าแรง" && String(c.type) === "expense"); });
   if (exists) return;
   appendRows_("Categories", [["CAT-EX-09", "จ่ายค่าแรง", "expense", true, true, 9, new Date().toISOString()]]);
   touch_("categories", "CAT-EX-09");
@@ -2124,8 +2263,8 @@ function purgeLaborAccrualTransactions_() {
   });
 }
 
-function payrollFinanceRefId_(payoutId, siteId) {
-  return String(payoutId) + ":" + (siteId || "_");
+function payrollFinanceRefId_(payoutId, workerId) {
+  return String(payoutId) + ":" + (workerId || "_");
 }
 
 function payrollItemSiteId_(maps, item) {
@@ -2137,52 +2276,64 @@ function payrollItemSiteId_(maps, item) {
 
 function payrollPayoutFinanceSpecs_(payout) {
   var maps = loadFinanceMaps_();
-  var groups = {};
-  payrollPayoutItems_(payout).forEach(function (item) {
-    var siteId = payrollItemSiteId_(maps, item);
-    var key = siteId || "_";
-    if (!groups[key]) groups[key] = { siteId: siteId, amount: 0, names: [], teams: [] };
-    groups[key].amount += num_(item.net);
+  var specs = [];
+  var usedRef = {};
+  payrollPayoutItems_(payout).forEach(function (item, index) {
+    var amount = num_(item.net);
+    if (!(amount > 0)) return;
     var worker = maps.workers[String(item.workerId)] || null;
-    var name = item.workerName || (worker ? worker.name : item.workerId);
-    if (name && groups[key].names.indexOf(name) < 0) groups[key].names.push(name);
+    var name = item.workerName || (worker ? worker.name : "") || item.workerId || "";
+    var siteId = payrollItemSiteId_(maps, item);
     var teamId = (worker && worker.teamId) || item.teamId || "";
     var team = teamId ? (maps.teams[String(teamId)] || null) : null;
-    if (team && team.name && groups[key].teams.indexOf(team.name) < 0) groups[key].teams.push(team.name);
-  });
-  var keys = Object.keys(groups);
-  if (!keys.length && num_(payout.totalAmount) > 0) {
-    keys.push("_");
-    groups._ = { siteId: "", amount: num_(payout.totalAmount), names: [], teams: [] };
-  }
-  return keys.map(function (key) {
-    var group = groups[key];
-    var names = group.names;
-    var title = names.length === 1
-      ? "จ่ายค่าแรง " + names[0]
-      : ("จ่ายค่าแรง " + (names.length || num_(payout.workerCount) || 0) + " คน");
     var noteParts = [];
     if (payout.periodStart && payout.periodEnd) noteParts.push("รอบ " + payout.periodStart + " ถึง " + payout.periodEnd);
-    if (group.teams.length) noteParts.push(group.teams.join(", "));
+    if (team && team.name) noteParts.push(team.name);
     if (payout.note) noteParts.push(payout.note);
-    return {
+    var workerKey = String(item.workerId || ("item-" + index));
+    if (usedRef[workerKey]) workerKey = workerKey + "-" + index;
+    usedRef[workerKey] = true;
+    specs.push({
       date: dateOnly_(payout.paidAt) || today_(),
-      siteId: group.siteId || "",
+      siteId: siteId || "",
       type: "expense",
-      category: "จ่ายค่าแรง",
-      title: title,
-      counterparty: names.join(", "),
-      amount: group.amount,
+      category: financeCategoryName_("CAT-EX-09", "จ่ายค่าแรง"),
+      title: "จ่ายค่าแรง " + name,
+      counterparty: name,
+      amount: amount,
       status: "settled",
       source: "auto_payroll",
       refType: "payroll",
-      refId: payrollFinanceRefId_(payout.id, group.siteId),
-      accountId: payout.accountId || "ACC-02",
+      refId: payrollFinanceRefId_(payout.id, workerKey),
+      accountId: financeAccountId_(payout.accountId || "ACC-02"),
       slipUrl: payout.slipUrl || "",
       slipId: payout.slipId || "",
       note: noteParts.join(" · ")
-    };
-  }).filter(function (spec) { return spec.amount > 0; });
+    });
+  });
+  if (!specs.length && num_(payout.totalAmount) > 0) {
+    var fallbackNotes = [];
+    if (payout.periodStart && payout.periodEnd) fallbackNotes.push("รอบ " + payout.periodStart + " ถึง " + payout.periodEnd);
+    if (payout.note) fallbackNotes.push(payout.note);
+    specs.push({
+      date: dateOnly_(payout.paidAt) || today_(),
+      siteId: "",
+      type: "expense",
+      category: financeCategoryName_("CAT-EX-09", "จ่ายค่าแรง"),
+      title: "จ่ายค่าแรง",
+      counterparty: "",
+      amount: num_(payout.totalAmount),
+      status: "settled",
+      source: "auto_payroll",
+      refType: "payroll",
+      refId: payrollFinanceRefId_(payout.id, "_"),
+      accountId: financeAccountId_(payout.accountId || "ACC-02"),
+      slipUrl: payout.slipUrl || "",
+      slipId: payout.slipId || "",
+      note: fallbackNotes.join(" · ")
+    });
+  }
+  return specs;
 }
 
 function removePayrollFinanceRows_(payoutId) {
@@ -2249,18 +2400,24 @@ function financeCashflowNeedsSync_() {
   readSheetSafe_("Transactions").forEach(function (tx) {
     if (tx.refType === "payroll" || tx.source === "auto_payroll") payoutTx[String(tx.refId)] = true;
   });
+  var expected = {};
   var missing = false;
   readSheetSafe_("PayrollPayouts").forEach(function (row) {
-    if (missing) return;
     var payout = mapPayrollPayout_(row);
     if (payout.status === "voided") return;
     var specs = payrollPayoutFinanceSpecs_(payout);
     if (!specs.length && num_(payout.totalAmount) > 0) missing = true;
     specs.forEach(function (spec) {
+      expected[spec.refId] = true;
       if (!payoutTx[spec.refId]) missing = true;
     });
   });
-  return missing;
+  if (missing) return true;
+  var stale = false;
+  Object.keys(payoutTx).forEach(function (refId) {
+    if (!expected[refId]) stale = true;
+  });
+  return stale;
 }
 
 function syncAutoTransactions_() {
@@ -2320,7 +2477,7 @@ function upsertAdvanceTransaction_(advanceId) {
     date: dateOnly_(adv.createdAt) || today_(),
     siteId: team ? team.siteId : "",
     type: "expense",
-    category: "เงินเบิกรายคน",
+    category: financeCategoryName_("CAT-EX-03", "เงินเบิกรายคน"),
     title: "เบิกเงิน " + (worker ? worker.name : adv.workerId),
     counterparty: worker ? worker.name : "",
     amount: num_(adv.amount),
@@ -2328,7 +2485,7 @@ function upsertAdvanceTransaction_(advanceId) {
     source: "auto_advance",
     refType: "advance",
     refId: adv.id,
-    accountId: "ACC-03",
+    accountId: financeAccountId_("ACC-03"),
     slipUrl: adv.slipUrl || "",
     slipId: adv.slipId || ""
   });
@@ -2350,14 +2507,14 @@ function upsertMilestoneTransaction_(milestoneId) {
     date: dateOnly_(ms.paidAt) || today_(),
     siteId: contract ? contract.siteId : "",
     type: "expense",
-    category: "จ่ายงวดทีมเหมา",
+    category: financeCategoryName_("CAT-EX-04", "จ่ายงวดทีมเหมา"),
     title: "จ่าย" + ms.name + (contract ? " · " + contract.title : ""),
     amount: num_(ms.amount),
     status: "settled",
     source: "auto_milestone",
     refType: "milestone",
     refId: ms.id,
-    accountId: "ACC-01"
+    accountId: financeAccountId_("ACC-01")
   });
 }
 
@@ -2378,7 +2535,7 @@ function upsertVariationTransaction_(variationId) {
     date: dateOnly_(vo.date) || today_(),
     siteId: contract ? contract.siteId : "",
     type: isReduce ? "expense" : "income",
-    category: isReduce ? "ค่าใช้จ่ายอื่น" : "งานเพิ่ม (VO)",
+    category: isReduce ? financeCategoryName_("CAT-EX-07", "ค่าใช้จ่ายอื่น") : financeCategoryName_("CAT-IN-03", "งานเพิ่ม (VO)"),
     title: (isReduce ? "งานลด · " : "งานเพิ่ม · ") + vo.title,
     amount: num_(vo.amount),
     status: "pending",

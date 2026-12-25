@@ -63,4 +63,9 @@ assert(breakdown.base === 600, "breakdown should expose normal wage");
 assert(breakdown.otHours === 2, "breakdown should expose OT hours");
 assert(breakdown.total === breakdown.base + breakdown.otPay, "rounded base + OT should equal total wage");
 
+const appSrc = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+assert(appSrc.indexOf('["wages", "ค่าแรงและเรท OT"]') >= 0, "database page should combine wage and OT settings into one tab");
+assert(appSrc.indexOf('if (state.setupTab === "wages") body = otHtml + ratesHtml;') >= 0, "combined wage tab should show global OT settings above the per-worker rate table");
+assert(appSrc.indexOf('["ot", "ตั้งค่าเรท OT กลาง"]') < 0 && appSrc.indexOf('["rates", "อัตราค่าแรงและเรท OT รายคน"]') < 0, "old separate OT tabs should be removed");
+
 console.log("OT calculation tests passed:", passed);

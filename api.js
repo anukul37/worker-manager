@@ -80,7 +80,9 @@
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
-      return normalizeLive(parsed);
+      const data = normalizeLive(parsed);
+      syncAutoTransactionsLocal(data);
+      return data;
     } catch (err) {
       return null;
     }
@@ -428,10 +430,51 @@
     }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
   }
 
+  function financeCategoryBreakdown(transactions, type) {
+    const rows = (transactions || []).filter(function (t) {
+      if (!t || t.status === "pending") return false;
+      if (isLaborAccrualTx(t)) return false;
+      if (type && t.type !== type) return false;
+      return true;
+    });
+    const groups = {};
+    rows.forEach(function (t) {
+      const name = String(t.category || "หมวดอื่นๆ").trim() || "หมวดอื่นๆ";
+      if (!groups[name]) groups[name] = { name: name, type: t.type === "income" ? "income" : "expense", count: 0, amount: 0, items: [] };
+      groups[name].count += 1;
+      groups[name].amount += Number(t.amount) || 0;
+      groups[name].items.push(t);
+    });
+    const total = rows.reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+    const categories = Object.keys(groups).map(function (name) {
+      const group = groups[name];
+      group.items.sort(function (a, b) {
+        const dateCmp = String(b.date || "").localeCompare(String(a.date || ""));
+        if (dateCmp) return dateCmp;
+        return String(a.title || "").localeCompare(String(b.title || ""), "th");
+      });
+      group.share = total > 0 ? group.amount / total : 0;
+      return group;
+    }).sort(function (a, b) {
+      if (b.amount !== a.amount) return b.amount - a.amount;
+      return String(a.name).localeCompare(String(b.name), "th");
+    });
+    return {
+      type: type || "",
+      count: rows.length,
+      total: total,
+      categories: categories
+    };
+  }
+
   function ensureSystemCategories(data) {
     data.categories = data.categories || [];
     const defaults = global.MockData.defaultCategories ? global.MockData.defaultCategories() : [];
-    defaults.forEach(function (cat) {
+    if (!data.categories.length) {
+      data.categories = defaults.slice();
+      return;
+    }
+    defaults.filter(function (cat) { return cat.id === "CAT-EX-08" || cat.id === "CAT-EX-09"; }).forEach(function (cat) {
       const exists = data.categories.some(function (row) {
         return String(row.id) === String(cat.id) || (String(row.name) === String(cat.name) && String(row.type) === String(cat.type));
       });
@@ -439,8 +482,31 @@
     });
   }
 
-  function payrollFinanceRefId(payoutId, siteId) {
-    return String(payoutId) + ":" + (siteId || "_");
+  function categoryNameById(data, id, fallback) {
+    const cat = (data.categories || []).find(function (row) { return String(row.id) === String(id); });
+    return (cat && cat.name) || fallback;
+  }
+
+  function financeAccountId(data, preferred) {
+    const accounts = data.accounts || [];
+    const wanted = accounts.find(function (row) { return String(row.id) === String(preferred) && row.active !== false; });
+    if (wanted) return wanted.id;
+    const active = accounts.find(function (row) { return row.active !== false; });
+    return (active && active.id) || preferred || "ACC-01";
+  }
+
+  function categoryInUse(data, name) {
+    return (data.transactions || []).some(function (tx) { return String(tx.category || "") === String(name || ""); });
+  }
+
+  function accountInUse(data, id) {
+    const usedTx = (data.transactions || []).some(function (tx) { return String(tx.accountId || "") === String(id); });
+    const usedPay = (data.payrollPayouts || []).some(function (p) { return String(p.accountId || "") === String(id); });
+    return usedTx || usedPay;
+  }
+
+  function payrollFinanceRefId(payoutId, workerId) {
+    return String(payoutId) + ":" + (workerId || "_");
   }
 
   function payrollItemSiteId(data, item) {
@@ -451,51 +517,63 @@
   }
 
   function payrollPayoutFinanceSpecs(data, payout) {
-    const groups = {};
-    payoutItemsOf(payout).forEach(function (item) {
-      const siteId = payrollItemSiteId(data, item);
-      const key = siteId || "_";
-      if (!groups[key]) groups[key] = { siteId: siteId, amount: 0, names: [], teams: [] };
-      groups[key].amount += Number(item.net) || 0;
+    const specs = [];
+    const usedRef = {};
+    payoutItemsOf(payout).forEach(function (item, index) {
+      const amount = Number(item.net) || 0;
+      if (!(amount > 0)) return;
       const worker = workerById(data, item.workerId);
-      const name = item.workerName || (worker ? worker.name : item.workerId);
-      if (name && groups[key].names.indexOf(name) < 0) groups[key].names.push(name);
+      const name = item.workerName || (worker ? worker.name : "") || item.workerId || "";
+      const siteId = payrollItemSiteId(data, item);
       const team = worker ? teamById(data, worker.teamId) : (item.teamId ? teamById(data, item.teamId) : null);
-      if (team && team.name && groups[key].teams.indexOf(team.name) < 0) groups[key].teams.push(team.name);
-    });
-    const keys = Object.keys(groups);
-    if (!keys.length && Number(payout.totalAmount) > 0) {
-      keys.push("_");
-      groups._ = { siteId: "", amount: Number(payout.totalAmount) || 0, names: [], teams: [] };
-    }
-    return keys.map(function (key) {
-      const group = groups[key];
-      const names = group.names;
-      const title = names.length === 1
-        ? "จ่ายค่าแรง " + names[0]
-        : ("จ่ายค่าแรง " + (names.length || payout.workerCount || 0) + " คน");
       const noteParts = [];
       if (payout.periodStart && payout.periodEnd) noteParts.push("รอบ " + payout.periodStart + " ถึง " + payout.periodEnd);
-      if (group.teams.length) noteParts.push(group.teams.join(", "));
+      if (team && team.name) noteParts.push(team.name);
       if (payout.note) noteParts.push(payout.note);
-      return {
+      let workerKey = String(item.workerId || ("item-" + index));
+      if (usedRef[workerKey]) workerKey = workerKey + "-" + index;
+      usedRef[workerKey] = true;
+      specs.push({
         date: payout.paidAt || todayIso(),
-        siteId: group.siteId || "",
+        siteId: siteId || "",
         type: "expense",
-        category: "จ่ายค่าแรง",
-        title: title,
-        counterparty: names.join(", "),
-        amount: group.amount,
+        category: categoryNameById(data, "CAT-EX-09", "จ่ายค่าแรง"),
+        title: "จ่ายค่าแรง " + name,
+        counterparty: name,
+        amount: amount,
         status: "settled",
         source: "auto_payroll",
         refType: "payroll",
-        refId: payrollFinanceRefId(payout.id, group.siteId),
-        accountId: payout.accountId || "ACC-02",
+        refId: payrollFinanceRefId(payout.id, workerKey),
+        accountId: financeAccountId(data, payout.accountId || "ACC-02"),
         slipUrl: payout.slipPhoto || payout.slipUrl || "",
         slipId: payout.slipId || "",
         note: noteParts.join(" · ")
-      };
-    }).filter(function (spec) { return spec.amount > 0; });
+      });
+    });
+    if (!specs.length && Number(payout.totalAmount) > 0) {
+      const noteParts = [];
+      if (payout.periodStart && payout.periodEnd) noteParts.push("รอบ " + payout.periodStart + " ถึง " + payout.periodEnd);
+      if (payout.note) noteParts.push(payout.note);
+      specs.push({
+        date: payout.paidAt || todayIso(),
+        siteId: "",
+        type: "expense",
+        category: categoryNameById(data, "CAT-EX-09", "จ่ายค่าแรง"),
+        title: "จ่ายค่าแรง",
+        counterparty: "",
+        amount: Number(payout.totalAmount) || 0,
+        status: "settled",
+        source: "auto_payroll",
+        refType: "payroll",
+        refId: payrollFinanceRefId(payout.id, "_"),
+        accountId: financeAccountId(data, payout.accountId || "ACC-02"),
+        slipUrl: payout.slipPhoto || payout.slipUrl || "",
+        slipId: payout.slipId || "",
+        note: noteParts.join(" · ")
+      });
+    }
+    return specs;
   }
 
   function removePayrollFinanceRows(data, payoutId) {
@@ -674,7 +752,7 @@
         date: String(adv.createdAt || todayIso()).slice(0, 10),
         siteId: team ? team.siteId : "",
         type: "expense",
-        category: "เงินเบิกรายคน",
+        category: categoryNameById(data, "CAT-EX-03", "เงินเบิกรายคน"),
         title: "เบิกเงิน " + (worker ? worker.name : adv.workerId),
         counterparty: worker ? worker.name : "",
         amount: Number(adv.amount) || 0,
@@ -682,7 +760,7 @@
         source: "auto_advance",
         refType: "advance",
         refId: adv.id,
-        accountId: "ACC-03",
+        accountId: financeAccountId(data, "ACC-03"),
         slipUrl: adv.slipPhoto || ""
       });
     });
@@ -697,14 +775,14 @@
         date: ms.paidAt || todayIso(),
         siteId: contract ? contract.siteId : "",
         type: "expense",
-        category: "จ่ายงวดทีมเหมา",
+        category: categoryNameById(data, "CAT-EX-04", "จ่ายงวดทีมเหมา"),
         title: "จ่าย" + ms.name + (contract ? " · " + contract.title : ""),
         amount: Number(ms.amount) || 0,
         status: "settled",
         source: "auto_milestone",
         refType: "milestone",
         refId: ms.id,
-        accountId: "ACC-01"
+        accountId: financeAccountId(data, "ACC-01")
       });
     });
 
@@ -715,7 +793,7 @@
         date: vo.date || todayIso(),
         siteId: contract ? contract.siteId : "",
         type: isReduce ? "expense" : "income",
-        category: isReduce ? "ค่าใช้จ่ายอื่น" : "งานเพิ่ม (VO)",
+        category: isReduce ? categoryNameById(data, "CAT-EX-07", "ค่าใช้จ่ายอื่น") : categoryNameById(data, "CAT-IN-03", "งานเพิ่ม (VO)"),
         title: (isReduce ? "งานลด · " : "งานเพิ่ม · ") + vo.title,
         amount: Number(vo.amount) || 0,
         status: "pending",
@@ -1158,49 +1236,91 @@
     if (action === "saveCategory") {
       const name = String(payload.name || "").trim();
       if (!name) throw new Error("กรุณาใส่ชื่อหมวดหมู่");
-      const type = payload.type === "income" ? "income" : "expense";
-      if (payload.id && data.categories.some(function (c) { return c.id === payload.id; })) {
-        return { category: data.categories.find(function (c) { return c.id === payload.id; }) };
-      }
-      const sameName = data.categories.find(function (c) { return c.name === name && c.type === type; });
-      if (sameName) {
-        if (payload.id) return { category: sameName };
-        throw new Error("มีหมวดหมู่นี้อยู่แล้ว");
+      data.categories = data.categories || [];
+      const existing = payload.id ? data.categories.find(function (c) { return String(c.id) === String(payload.id); }) : null;
+      const type = payload.type === "income" || payload.type === "expense"
+        ? payload.type
+        : (existing ? existing.type : "expense");
+      const clash = data.categories.find(function (c) {
+        return String(c.name) === name && String(c.type) === String(type) && (!existing || String(c.id) !== String(existing.id));
+      });
+      if (clash) throw new Error("มีหมวดหมู่นี้อยู่แล้ว");
+      if (existing) {
+        const oldName = existing.name;
+        existing.name = name;
+        if (payload.type === "income" || payload.type === "expense") existing.type = type;
+        if (payload.active != null) existing.active = Boolean(payload.active);
+        if (oldName !== name) {
+          (data.transactions || []).forEach(function (tx) {
+            if (String(tx.category || "") === String(oldName)) tx.category = name;
+          });
+        }
+        return { category: existing, id: existing.id };
       }
       const cat = {
         id: payload.id || uid("CAT"),
         name: name,
         type: type,
         isSystem: false,
-        active: true,
+        active: payload.active !== false,
         sortOrder: data.categories.filter(function (c) { return c.type === type; }).length + 1,
         createdAt: now
       };
       data.categories.push(cat);
-      return { category: cat };
+      return { category: cat, id: cat.id };
     }
 
     if (action === "toggleCategoryActive") {
       const cat = data.categories.find(function (c) { return c.id === payload.id; });
       if (!cat) throw new Error("ไม่พบหมวดหมู่");
-      if (cat.isSystem) throw new Error("หมวดหมู่อัตโนมัติถูกล็อกไว้");
       cat.active = payload.active != null ? Boolean(payload.active) : !cat.active;
-      return { category: cat };
+      return { category: cat, id: cat.id };
+    }
+
+    if (action === "deleteCategory") {
+      const cat = (data.categories || []).find(function (c) { return String(c.id) === String(payload.id); });
+      if (!cat) throw new Error("ไม่พบหมวดหมู่");
+      if (cat.isSystem) throw new Error("ลบหมวดหมู่เริ่มต้นไม่ได้ แต่เปลี่ยนชื่อได้");
+      if (categoryInUse(data, cat.name)) throw new Error("ลบได้เฉพาะหมวดหมู่ที่ยังไม่มีรายการ");
+      data.categories = data.categories.filter(function (c) { return String(c.id) !== String(cat.id); });
+      return { id: cat.id };
     }
 
     if (action === "saveAccount") {
+      const name = String(payload.name || "").trim();
+      if (!name) throw new Error("กรุณาใส่ชื่อบัญชี");
+      data.accounts = data.accounts || [];
+      const existing = payload.id ? data.accounts.find(function (a) { return String(a.id) === String(payload.id); }) : null;
+      const clash = data.accounts.find(function (a) {
+        return String(a.name) === name && (!existing || String(a.id) !== String(existing.id));
+      });
+      if (clash) throw new Error("มีบัญชีนี้อยู่แล้ว");
+      if (existing) {
+        existing.name = name;
+        if (payload.type) existing.type = payload.type;
+        if (payload.openingBalance != null) existing.openingBalance = Number(payload.openingBalance) || 0;
+        if (payload.active != null) existing.active = Boolean(payload.active);
+        return { account: existing, id: existing.id };
+      }
       const acc = {
         id: payload.id || uid("ACC"),
-        name: payload.name || "",
+        name: name,
         type: payload.type || "bank",
         openingBalance: Number(payload.openingBalance) || 0,
         active: payload.active !== false,
         createdAt: now
       };
-      const existing = data.accounts.find(function (a) { return a.id === acc.id; });
-      if (existing) Object.assign(existing, acc);
-      else data.accounts.push(acc);
-      return { account: existing || acc };
+      data.accounts.push(acc);
+      return { account: acc, id: acc.id };
+    }
+
+    if (action === "deleteAccount") {
+      const acc = (data.accounts || []).find(function (a) { return String(a.id) === String(payload.id); });
+      if (!acc) throw new Error("ไม่พบบัญชี");
+      if ((data.accounts || []).length <= 1) throw new Error("ต้องเหลือบัญชีอย่างน้อย 1 บัญชี");
+      if (accountInUse(data, acc.id)) throw new Error("ลบได้เฉพาะบัญชีที่ยังไม่มีรายการ");
+      data.accounts = data.accounts.filter(function (a) { return String(a.id) !== String(acc.id); });
+      return { id: acc.id };
     }
 
     if (action === "syncAutoTransactions") {
@@ -1707,7 +1827,11 @@
     const engine = await ensureOutbox();
     if (engine) {
       const snap = await engine.store.loadSnapshot();
-      if (snap && snap.workers) return normalizeLive(snap);
+      if (snap && snap.workers) {
+        const data = normalizeLive(snap);
+        syncAutoTransactionsLocal(data);
+        return data;
+      }
     }
     return loadLiveCache();
   }
@@ -1767,6 +1891,7 @@
     try {
       const json = await gasRequest("getAllData", {});
       const server = normalizeLive(json.data);
+      syncAutoTransactionsLocal(server);
       if (engine) {
         const local = await engine.reconcile(server);
         return rememberLive(local);
@@ -1774,7 +1899,10 @@
       return rememberLive(server);
     } catch (err) {
       const cached = (engine && engine.getLocalState()) || liveMemory || loadLiveCache();
-      if (cached) return rememberLive(cached);
+      if (cached) {
+        syncAutoTransactionsLocal(cached);
+        return rememberLive(cached);
+      }
       throw err;
     }
   }
@@ -1837,6 +1965,8 @@
     workerPayrollView: workerPayrollView,
     isPayrollDateSettled: isPayrollDateSettled,
     financeExpenseTotal: financeExpenseTotal,
+    financeCategoryBreakdown: financeCategoryBreakdown,
+    categoryNameById: categoryNameById,
     isLaborAccrualTx: isLaborAccrualTx,
     todayIso: todayIso,
     defaultPhases: defaultPhases,
