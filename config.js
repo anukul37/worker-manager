@@ -13,7 +13,7 @@
  * จะถูกเก็บใน localStorage และมีผลเหนือไฟล์นี้
  */
 window.APP_CONFIG = {
-  GAS_WEB_APP_URL: "",
+  GAS_WEB_APP_URL: "https://script.google.com/macros/s/AKfycbxVy2i96GRg0yAOtJGr9acWX69qgbGpQyHYP5XQb5EXg5FuDwk2jdctj1_ilTy8JKIMnw/exec",
   API_TOKEN: "",
   APP_NAME: "ระบบจัดการคนงาน",
   BRAND: "ChangThai Workforce",
