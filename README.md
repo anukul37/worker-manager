@@ -68,4 +68,4 @@
 
 รูปหน้างานและสลิปจะถูกย่อในเบราว์เซอร์ก่อนส่ง ในโหมดทดลองรูปถูกเก็บในเครื่อง และในโหมดจริงจะอัปโหลดไปโฟลเดอร์ Drive ชื่อ `WorkerManager_Photos`
 
-หลังวาง `gas/Code.gs` ชุดใหม่ ให้รัน `setupDatabase` เพื่อสร้างแท็บ `Transactions` `Categories` `Accounts` และ `DailyPlans` แล้ว Deploy Web App เวอร์ชันใหม่ หากพบรหัสคนงานซ้ำ ให้รัน `repairDuplicateWorkerIds` จากตัวแก้ไข Apps Script
+หลังวาง `gas/Code.gs` ชุดใหม่ ให้รัน `setupDatabase` เพื่อสร้างแท็บ `Transactions` `Categories` `Accounts` และ `DailyPlans` แล้ว Deploy Web App เป็น **New version** หากพบรหัสคนงานซ้ำ ให้รัน `repairDuplicateWorkerIds` จากตัวแก้ไข Apps Script คำสั่งบันทึกชุดใหม่คืนค่าแบบ delta เพื่อไม่ต้องอ่านชีตทั้งก้อนทุกครั้ง

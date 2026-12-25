@@ -9,7 +9,21 @@
   };
 
   const DEMO_FLAG = "changthai_force_demo";
+  const LIVE_CACHE_KEY = "changthai_live_cache_v1";
   const DEFAULT_PHASES = ["งานดิน/ฐานราก", "โครงสร้าง ค.ส.ล.", "ก่ออิฐ/ฉาบปูน", "กระเบื้อง/สถาปัตย์", "ระบบไฟ/ประปา"];
+  const COLLECTION_KEYS = [
+    "sites", "teams", "workers", "attendance", "contracts", "milestones", "variations",
+    "progressLogs", "advances", "teamLogs", "transactions", "categories", "accounts", "dailyPlans"
+  ];
+  const PREPEND_KEYS = {
+    transactions: true,
+    advances: true,
+    progressLogs: true,
+    teamLogs: true,
+    dailyPlans: true,
+    variations: true
+  };
+  let liveMemory = null;
 
   function storageGet(key, fallback) {
     try {
@@ -22,6 +36,37 @@
 
   function storageSet(key, value) {
     localStorage.setItem(key, value);
+  }
+
+  function cloneData(data) {
+    return JSON.parse(JSON.stringify(data || {}));
+  }
+
+  function saveLiveCache(data) {
+    try {
+      localStorage.setItem(LIVE_CACHE_KEY, JSON.stringify(data));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function loadLiveCache() {
+    try {
+      const raw = localStorage.getItem(LIVE_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return null;
+      return normalizeLive(parsed);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function rememberLive(data) {
+    liveMemory = normalizeLive(cloneData(data));
+    saveLiveCache(liveMemory);
+    return liveMemory;
   }
 
   function forceDemo() {
@@ -917,10 +962,53 @@
     return data;
   }
 
+  function upsertRows(list, rows, prepend) {
+    list = list || [];
+    (rows || []).forEach(function (row) {
+      if (!row || row.id == null || row.id === "") return;
+      const idx = list.findIndex(function (item) { return String(item.id) === String(row.id); });
+      if (idx >= 0) list[idx] = Object.assign({}, list[idx], row);
+      else if (prepend) list.unshift(row);
+      else list.push(row);
+    });
+    return list;
+  }
+
+  function applyDelta(data, patch) {
+    data = normalizeLive(cloneData(data || {}));
+    patch = patch || {};
+    const replace = patch.replace || {};
+    const upsert = patch.upsert || {};
+    const remove = patch.remove || {};
+    COLLECTION_KEYS.forEach(function (key) {
+      if (Array.isArray(replace[key])) {
+        data[key] = replace[key].slice();
+      } else if (Array.isArray(upsert[key])) {
+        data[key] = upsertRows(data[key] || [], upsert[key], Boolean(PREPEND_KEYS[key]));
+      }
+      if (Array.isArray(remove[key]) && remove[key].length) {
+        const gone = {};
+        remove[key].forEach(function (id) { gone[String(id)] = true; });
+        data[key] = (data[key] || []).filter(function (row) { return !gone[String(row.id)]; });
+      }
+    });
+    if (patch.nextWorkerSeq != null) data.nextWorkerSeq = Number(patch.nextWorkerSeq) || data.nextWorkerSeq;
+    if (patch.confirmations && typeof patch.confirmations === "object") data.confirmations = patch.confirmations;
+    data.sites = (data.sites || []).map(normalizeSite);
+    return normalizeLive(data);
+  }
+
+  function mergeWriteResponse(currentData, json) {
+    json = json || {};
+    if (json.data) return normalizeLive(json.data);
+    if (json.patch) return applyDelta(currentData || liveMemory || loadLiveCache() || {}, json.patch);
+    return null;
+  }
+
   async function loadAll() {
     if (!isLive()) return loadDemo();
     const json = await gasRequest("getAllData", {});
-    return normalizeLive(json.data);
+    return rememberLive(json.data);
   }
 
   async function mutate(action, payload) {
@@ -932,8 +1020,10 @@
       return { ok: true, data: ensureShape(data), result: result };
     }
     const json = await gasRequest(action, payload);
-    const fresh = normalizeLive(json.data || (await loadAll()));
-    return { ok: true, data: fresh, result: json.result || json };
+    let fresh = mergeWriteResponse(liveMemory || loadLiveCache() || {}, json);
+    if (!fresh) fresh = await loadAll();
+    else rememberLive(fresh);
+    return { ok: true, data: cloneData(fresh), result: json.result || json, patch: json.patch || null, mode: json.mode || (json.data ? "full" : "delta") };
   }
 
   global.API = {
@@ -947,8 +1037,13 @@
     mutate: mutate,
     loadDemo: loadDemo,
     resetDemo: resetDemo,
+    loadLiveCache: loadLiveCache,
+    saveLiveCache: saveLiveCache,
+    applyDelta: applyDelta,
+    mergeWriteResponse: mergeWriteResponse,
+    normalizeLive: normalizeLive,
     wageOf: wageOf,
     todayIso: todayIso,
     defaultPhases: defaultPhases
   };
-})(window);
+})(typeof window !== "undefined" ? window : globalThis);
