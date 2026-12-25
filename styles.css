@@ -459,10 +459,21 @@ tr:last-child td { border-bottom: 0; }
 .status.pending-in, .status.pending-out { background: #eef2ff; color: #3730a3; }
 .chart-box.sm { height: 220px; }
 .fin-cat-grid { display: grid; gap: 18px; }
-.fin-cat-table { min-width: 640px; }
-.fin-cat-name { white-space: nowrap; }
 .fin-cat-panel h3 { margin: 0 0 10px; font-size: 15px; }
-.fin-cat-table td, .fin-cat-table th { vertical-align: middle; }
+#finCategoryBreakdown .card-head { flex-wrap: wrap; align-items: flex-start; }
+#finCategoryBreakdown .card-head .note { flex: 1 1 240px; }
+.fin-cat-list { display: grid; gap: 0; }
+.fin-cat-line {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.5fr) 110px 120px minmax(150px, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.fin-cat-head { color: var(--muted); font-size: 12.5px; font-weight: 600; padding-top: 0; }
+.fin-cat-count { color: var(--muted); }
+.fin-cat-name { white-space: normal; }
 .fin-cat-name {
   appearance: none;
   border: 0;
@@ -474,8 +485,8 @@ tr:last-child td { border-bottom: 0; }
   text-align: left;
 }
 .fin-cat-name:hover { color: #0f766e; }
-.fin-cat-row.open td { background: #f8fafc; }
-.fin-cat-detail td { background: #f8fafc; padding-top: 0; }
+.fin-cat-row.open { background: #f8fafc; }
+.fin-cat-detail { background: #f8fafc; padding: 0 0 8px; }
 .fin-cat-item {
   display: flex;
   justify-content: space-between;
@@ -496,16 +507,14 @@ tr:last-child td { border-bottom: 0; }
 .fin-cat-net { margin-top: 14px; }
 .fin-donut-layout {
   display: grid;
-  grid-template-columns: minmax(160px, 0.9fr) minmax(180px, 1.1fr);
+  grid-template-columns: 1fr;
   gap: 12px;
-  align-items: center;
+  align-items: start;
 }
 .fin-donut-legend {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 240px;
-  overflow: auto;
 }
 .fin-donut-legend-row {
   appearance: none;
@@ -529,9 +538,8 @@ tr:last-child td { border-bottom: 0; }
   display: block;
 }
 .fin-donut-legend-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  white-space: normal;
 }
 #financeListsCard .table-wrap,
 #financeCategoriesCard .table-wrap { max-height: 52vh; }
@@ -1057,6 +1065,20 @@ tr:last-child td { border-bottom: 0; }
   .content { padding: 14px 14px 92px; }
   .topbar { padding: 10px 12px; gap: 8px; }
   .kpi-grid, .two-col, .three-col, .site-cards, .form-grid, .fin-donut-layout { grid-template-columns: 1fr; }
+  .fin-cat-head { display: none; }
+  .fin-cat-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+  .fin-cat-line .fin-share,
+  .fin-cat-line .btn { grid-column: 1 / -1; }
+  .fin-cat-total { grid-template-columns: minmax(0, 1fr) auto; }
+  .setup-list-table thead { display: none; }
+  .setup-list-table, .setup-list-table tbody, .setup-list-table tr, .setup-list-table td { display: block; width: 100%; }
+  .setup-list-table tr { border-bottom: 1px solid var(--line); padding: 10px 0; }
+  .setup-list-table td { border: 0; padding: 2px 0; }
+  .setup-list-table td:last-child .actions { justify-content: flex-start; }
+  .setup-list-wrap { overflow: visible; }
   .form-grid .span-2 { grid-column: auto; }
   .phase { grid-template-columns: 1fr; gap: 4px; }
   .topbar h1 {

@@ -1310,7 +1310,7 @@
     if (!breakdown.categories.length) {
       return '<div class="empty">ยังไม่มี' + (tone === "income" ? "รายรับ" : "รายจ่าย") + "ตามหมวดในช่วงนี้</div>";
     }
-    return '<div class="table-wrap"><table class="compact fin-cat-table"><thead><tr><th>หมวดหมู่</th><th>จำนวนรายการ</th><th>ยอดรวม</th><th>สัดส่วน</th><th></th></tr></thead><tbody>' +
+    return '<div class="fin-cat-list"><div class="fin-cat-line fin-cat-head"><span>หมวดหมู่</span><span>จำนวนรายการ</span><span>ยอดรวม</span><span>สัดส่วน</span><span></span></div>' +
       breakdown.categories.map(function (cat) {
         const key = financeCategoryKey(tone, cat.name);
         const open = Boolean(state.finCatOpen && state.finCatOpen[key]);
@@ -1319,19 +1319,18 @@
             (t.counterparty ? " · " + esc(t.counterparty) : "") + '</span><b class="num ' + amountClass + '">' +
             (tone === "income" ? "+" : "-") + baht(t.amount) + "</b></div>";
         }).join("") : "";
-        return '<tr class="fin-cat-row' + (open ? " open" : "") + '">' +
-          '<td><button class="fin-cat-name" type="button" data-fin-cat-toggle="' + esc(tone) + '" data-fin-cat-name="' + esc(cat.name) + '">' +
-            esc(cat.name) + "</button></td>" +
-          '<td class="num">' + cat.count + "</td>" +
-          '<td class="num ' + amountClass + '">' + baht(cat.amount) + "</td>" +
-          "<td>" + financeShareBar(cat.share, tone) + "</td>" +
-          '<td><button class="btn sm" type="button" data-fin-cat-open="' + esc(tone) + '" data-fin-cat-name="' + esc(cat.name) + '">ดูรายการ</button></td>' +
-          "</tr>" +
-          (open ? '<tr class="fin-cat-detail"><td colspan="5">' + (items || '<div class="note">ไม่มีรายการในหมวดนี้</div>') + "</td></tr>" : "");
+        return '<div class="fin-cat-line fin-cat-row' + (open ? " open" : "") + '">' +
+          '<button class="fin-cat-name" type="button" data-fin-cat-toggle="' + esc(tone) + '" data-fin-cat-name="' + esc(cat.name) + '">' +
+            esc(cat.name) + "</button>" +
+          '<span class="num fin-cat-count">' + cat.count + " รายการ</span>" +
+          '<b class="num ' + amountClass + '">' + baht(cat.amount) + "</b>" +
+          financeShareBar(cat.share, tone) +
+          '<button class="btn sm" type="button" data-fin-cat-open="' + esc(tone) + '" data-fin-cat-name="' + esc(cat.name) + '">ดูรายการ</button>' +
+          "</div>" +
+          (open ? '<div class="fin-cat-detail">' + (items || '<div class="note">ไม่มีรายการในหมวดนี้</div>') + "</div>" : "");
       }).join("") +
-      '<tr class="fin-cat-total"><td>รวม' + (tone === "income" ? "รายรับ" : "รายจ่าย") + '</td><td class="num">' + breakdown.count +
-        '</td><td class="num ' + amountClass + '">' + baht(breakdown.total) + '</td><td class="num">100%</td><td></td></tr>' +
-      "</tbody></table></div>";
+      '<div class="fin-cat-line fin-cat-total"><span>รวม' + (tone === "income" ? "รายรับ" : "รายจ่าย") + '</span><span class="num fin-cat-count">' +
+        breakdown.count + ' รายการ</span><b class="num ' + amountClass + '">' + baht(breakdown.total) + '</b><span class="num">100%</span><span></span></div></div>';
   }
 
   function financeCategoryBreakdownHtml(rows) {
@@ -1757,7 +1756,7 @@
           (edit && edit.kind === "account" ? "บันทึกการแก้ไขบัญชี" : "+ เพิ่มบัญชี") + "</button>" +
           (edit && edit.kind === "account" ? '<button class="btn" id="cancelManageEdit" type="button">ยกเลิกแก้ไข</button>' : "") +
         "</div>" +
-        '<div class="table-wrap" style="margin-top:14px"><table class="compact"><thead><tr><th>บัญชี</th><th>ประเภท</th><th>ยอดยกมา</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        '<div class="table-wrap setup-list-wrap" style="margin-top:14px"><table class="compact setup-list-table"><thead><tr><th>บัญชี</th><th>ประเภท</th><th>ยอดยกมา</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
         (accounts.length ? accounts.map(function (a) {
           return "<tr><td>" + esc(a.name) + "</td><td>" + esc(accountTypeLabel(a.type)) + "</td><td class='num'>" + baht(a.openingBalance) + "</td><td>" + (a.active === false ? "ซ่อนไว้" : "เปิดใช้") +
             "</td><td><div class='actions'><button class='btn sm' data-edit-acc='" + esc(a.id) + "' type='button'>แก้ไข</button>" +
@@ -1774,7 +1773,7 @@
           (edit && edit.kind === "category" ? "บันทึกการแก้ไขหมวดหมู่" : "+ เพิ่มหมวดหมู่") + "</button>" +
           (edit && edit.kind === "category" ? '<button class="btn" id="cancelManageEdit" type="button">ยกเลิกแก้ไข</button>' : "") +
         "</div>" +
-        '<div class="table-wrap" style="margin-top:14px"><table class="compact"><thead><tr><th>หมวดหมู่</th><th>ฝั่ง</th><th>ใช้แล้ว</th><th>ชนิด</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        '<div class="table-wrap setup-list-wrap" style="margin-top:14px"><table class="compact setup-list-table"><thead><tr><th>หมวดหมู่</th><th>ฝั่ง</th><th>ใช้แล้ว</th><th>ชนิด</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
         (categories.length ? categories.map(function (c) {
           const used = (state.data.transactions || []).filter(function (t) { return t.category === c.name; }).length;
           return "<tr><td>" + esc(c.name) + "</td><td>" + (c.type === "income" ? "รายรับ" : "รายจ่าย") + "</td><td class='num'>" + used +
