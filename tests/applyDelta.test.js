@@ -35,6 +35,17 @@ const context = {
         allowWorkerOverride: raw.allowWorkerOverride !== false,
         autoSyncFinance: raw.autoSyncFinance !== false
       };
+    },
+    normalizeWorkTypes: function (raw) {
+      const defaults = [
+        { id: "construction", label: "ก่อสร้าง", isSystem: true },
+        { id: "daily", label: "รายวัน", isSystem: true },
+        { id: "contract", label: "งานเหมา", isSystem: true }
+      ];
+      const extra = (raw || []).filter(function (row) {
+        return row && row.id && ["construction", "daily", "contract"].indexOf(row.id) < 0;
+      });
+      return defaults.concat(extra);
     }
   }
 };
@@ -69,6 +80,11 @@ function sample() {
     dailyPlans: [{ id: "PL-001", date: "2026-12-25", taskTitle: "เทพื้น", status: "planned", plannedWorkers: 3 }],
     bonuses: [{ id: "BN-OLD", workerId: "W-001", amount: 50, category: "other", date: "2026-12-25" }],
     otSettings: { mode: "multiplier", multiplier: 1.5, workHoursPerDay: 8, rounding: "round" },
+    workTypes: [
+      { id: "construction", label: "ก่อสร้าง", isSystem: true },
+      { id: "daily", label: "รายวัน", isSystem: true },
+      { id: "contract", label: "งานเหมา", isSystem: true }
+    ],
     confirmations: {},
     nextWorkerSeq: 2
   };
@@ -159,6 +175,12 @@ const otPatched = API.applyDelta(sample(), {
 assert(otPatched.otSettings.mode === "fixed", "otSettings patch should replace global OT settings");
 assert(otPatched.otSettings.fixedRate === 150, "otSettings patch should keep fixed rate");
 assert(otPatched.otSettings.allowWorkerOverride === false, "otSettings patch should keep override flag");
+
+const workTypePatched = API.applyDelta(sample(), {
+  workTypes: sample().workTypes.concat([{ id: "WT-REPAIR", label: "งานซ่อม", isSystem: false }])
+});
+assert(workTypePatched.workTypes.some(function (row) { return row.id === "WT-REPAIR"; }), "workTypes patch should add a custom work type");
+assert(workTypePatched.workTypes.some(function (row) { return row.id === "construction"; }), "workTypes patch should keep default work types");
 
 const ratePatched = API.applyDelta(sample(), {
   upsert: { workers: [{ id: "W-001", dailyRate: 640, otRule: "mult_2" }] }

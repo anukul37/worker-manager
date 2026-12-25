@@ -131,10 +131,42 @@
     });
   }
 
+  function workTypesOf(data) {
+    if (global.MockData && global.MockData.normalizeWorkTypes) {
+      return global.MockData.normalizeWorkTypes(data && data.workTypes, data && data.sites, data && data.teams);
+    }
+    return (data && data.workTypes) || [];
+  }
+
+  function usesConstructionPhases(type) {
+    if (global.MockData && global.MockData.usesConstructionPhases) return global.MockData.usesConstructionPhases(type);
+    return type !== "daily" && type !== "contract";
+  }
+
+  function resolveWorkTypeId(data, type) {
+    const types = workTypesOf(data);
+    const found = global.MockData && global.MockData.findWorkType
+      ? global.MockData.findWorkType(types, type)
+      : types.find(function (row) { return row.id === type; });
+    if (found) return found.id;
+    const label = global.MockData && global.MockData.normalizeWorkTypeLabel
+      ? global.MockData.normalizeWorkTypeLabel(type)
+      : String(type || "").trim();
+    if (!label) return "construction";
+    const created = {
+      id: uid("WT"),
+      label: label,
+      isSystem: false,
+      createdAt: new Date().toISOString()
+    };
+    data.workTypes = types.concat([created]);
+    return created.id;
+  }
+
   function normalizeSite(site) {
     if (!site) return site;
     if (!Array.isArray(site.phases) || !site.phases.length) {
-      site.phases = site.type === "construction" ? defaultPhases(site.progress) : [];
+      site.phases = usesConstructionPhases(site.type) ? defaultPhases(site.progress) : [];
     } else {
       site.phases = site.phases.map(function (p) {
         return {
@@ -172,6 +204,7 @@
     data.categories = data.categories && data.categories.length ? data.categories : (global.MockData.defaultCategories ? global.MockData.defaultCategories() : []);
     data.accounts = data.accounts && data.accounts.length ? data.accounts : (global.MockData.defaultAccounts ? global.MockData.defaultAccounts() : []);
     data.dailyPlans = data.dailyPlans || [];
+    data.workTypes = workTypesOf(data);
     return data;
   }
 
@@ -182,7 +215,7 @@
         const parsed = JSON.parse(raw);
         if (parsed && parsed.workers && parsed.workers.length) {
           const shaped = ensureShape(parsed);
-          if (!parsed.transactions || !parsed.categories || !parsed.accounts || !parsed.dailyPlans || !parsed.bonuses || !parsed.otSettings) {
+          if (!parsed.transactions || !parsed.categories || !parsed.accounts || !parsed.dailyPlans || !parsed.bonuses || !parsed.otSettings || !parsed.workTypes) {
             const seed = global.MockData.createSeed();
             if (!parsed.transactions) shaped.transactions = seed.transactions || [];
             if (!parsed.categories) shaped.categories = seed.categories || [];
@@ -190,6 +223,7 @@
             if (!parsed.dailyPlans) shaped.dailyPlans = seed.dailyPlans || [];
             if (!parsed.bonuses) shaped.bonuses = seed.bonuses || [];
             if (!parsed.otSettings) shaped.otSettings = seed.otSettings || global.MockData.defaultOtSettings();
+            if (!parsed.workTypes) shaped.workTypes = workTypesOf(shaped);
             saveDemo(shaped);
           }
           return shaped;
@@ -487,30 +521,31 @@
         const contract = (data.contracts || []).find(function (c) { return c.siteId === site.id; }) || null;
         return { site: site, team: team, contract: contract };
       }
+      const type = resolveWorkTypeId(data, payload.type || "construction");
       const site = {
         id: payload.id || payload.siteId || uid("S"),
         name: payload.name,
         location: payload.location || "",
-        type: payload.type || "construction",
+        type: type,
         foreman: payload.foreman || "",
         budget: Number(payload.budget) || 0,
         headcount: Number(payload.headcount) || 0,
         dueDate: payload.dueDate || "",
         progress: 0,
-        phases: payload.type === "construction" || !payload.type ? defaultPhases(0).map(function (p) { p.progress = 0; return p; }) : []
+        phases: usesConstructionPhases(type) ? defaultPhases(0).map(function (p) { p.progress = 0; return p; }) : []
       };
       data.sites.push(site);
       const team = {
         id: payload.teamRecordId || payload.teamIdNew || uid("T"),
         name: payload.teamName || ("ทีม" + payload.name),
         siteId: site.id,
-        workType: payload.type || "construction",
+        workType: type,
         foreman: payload.foreman || "",
         headcount: Number(payload.headcount) || 0
       };
       data.teams.push(team);
       let contract = null;
-      if (payload.type === "contract") {
+      if (type === "contract") {
         contract = {
           id: payload.contractId || uid("C"),
           siteId: site.id,
@@ -979,6 +1014,31 @@
       return { otSettings: data.otSettings };
     }
 
+    if (action === "saveWorkType") {
+      const label = global.MockData.normalizeWorkTypeLabel
+        ? global.MockData.normalizeWorkTypeLabel(payload.label || payload.name)
+        : String(payload.label || payload.name || "").trim();
+      if (!label) throw new Error("กรุณาใส่ชื่อประเภทงาน");
+      data.workTypes = workTypesOf(data);
+      const requestedId = String(payload.id || "").trim();
+      if (requestedId) {
+        const byId = data.workTypes.find(function (row) { return row.id === requestedId; });
+        if (byId) return { workType: byId, duplicate: true };
+      }
+      const sameLabel = global.MockData.findWorkType
+        ? global.MockData.findWorkType(data.workTypes, label)
+        : data.workTypes.find(function (row) { return row.label === label; });
+      if (sameLabel) return { workType: sameLabel, duplicate: true };
+      const workType = {
+        id: requestedId || uid("WT"),
+        label: label,
+        isSystem: false,
+        createdAt: now
+      };
+      data.workTypes.push(workType);
+      return { workType: workType };
+    }
+
     if (action === "saveWorkerRatesBatch") {
       const updated = [];
       (payload.workers || payload.rates || []).forEach(function (row) {
@@ -1179,6 +1239,7 @@
       p.blockerNote = p.blockerNote || "";
       return p;
     });
+    data.workTypes = workTypesOf(data);
     return data;
   }
 
@@ -1219,6 +1280,7 @@
         ? global.MockData.normalizeOtSettings(patch.otSettings)
         : patch.otSettings;
     }
+    if (patch.workTypes) data.workTypes = patch.workTypes;
     data.sites = (data.sites || []).map(normalizeSite);
     return normalizeLive(data);
   }
@@ -1420,6 +1482,7 @@
     wageBreakdown: wageBreakdown,
     todayIso: todayIso,
     defaultPhases: defaultPhases,
+    workTypesOf: workTypesOf,
     ensureOutbox: ensureOutbox,
     getSyncStatus: getSyncStatus,
     onSyncChange: onSyncChange,

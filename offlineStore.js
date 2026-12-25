@@ -41,6 +41,7 @@
     saveBonusesBatch: "เงินเพิ่มพิเศษ",
     deleteBonus: "ลบเงินเพิ่มพิเศษ",
     addSite: "เพิ่มงาน / ไซต์",
+    saveWorkType: "เพิ่มประเภทงาน",
     addWorker: "เพิ่มคนงาน",
     bulkAddWorkers: "นำเข้าคนงานจำนวนมาก",
     updateWorker: "แก้ไขข้อมูลคนงาน"
@@ -311,6 +312,7 @@
     if (result.variation) payload.id = result.variation.id;
     if (result.category) payload.id = result.category.id;
     if (result.account) payload.id = result.account.id;
+    if (result.workType) payload.id = result.workType.id;
     if (result.worker) {
       payload.id = result.worker.id;
       payload.code = result.worker.code;

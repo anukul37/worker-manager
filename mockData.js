@@ -82,6 +82,94 @@
     { id: "other", label: "โบนัสอื่น" }
   ];
 
+  const DEFAULT_WORK_TYPES = [
+    { id: "construction", label: "ก่อสร้าง", isSystem: true },
+    { id: "daily", label: "รายวัน", isSystem: true },
+    { id: "contract", label: "งานเหมา", isSystem: true }
+  ];
+
+  function normalizeWorkTypeLabel(label) {
+    return String(label || "").replace(/\s+/g, " ").trim();
+  }
+
+  function workTypeKey(label) {
+    return normalizeWorkTypeLabel(label).toLowerCase();
+  }
+
+  function isSystemWorkType(id) {
+    return DEFAULT_WORK_TYPES.some(function (row) { return row.id === id; });
+  }
+
+  function usesConstructionPhases(type) {
+    return type !== "daily" && type !== "contract";
+  }
+
+  function cloneWorkType(row) {
+    return {
+      id: String(row.id),
+      label: normalizeWorkTypeLabel(row.label) || String(row.id),
+      isSystem: Boolean(row.isSystem) || isSystemWorkType(row.id),
+      createdAt: row.createdAt || ""
+    };
+  }
+
+  function normalizeWorkTypes(raw, sites, teams) {
+    const list = DEFAULT_WORK_TYPES.map(cloneWorkType);
+    const seenIds = {};
+    const seenLabels = {};
+    list.forEach(function (row) {
+      seenIds[row.id] = true;
+      seenLabels[workTypeKey(row.label)] = true;
+    });
+
+    function addCustom(row) {
+      if (!row) return;
+      const id = String(row.id || "").trim();
+      const label = normalizeWorkTypeLabel(row.label || row.name || id);
+      if (!id || !label) return;
+      if (seenIds[id] || isSystemWorkType(id)) return;
+      if (seenLabels[workTypeKey(label)]) return;
+      const item = cloneWorkType({ id: id, label: label, isSystem: false, createdAt: row.createdAt || "" });
+      list.push(item);
+      seenIds[id] = true;
+      seenLabels[workTypeKey(label)] = true;
+    }
+
+    (Array.isArray(raw) ? raw : []).forEach(addCustom);
+
+    function harvest(type) {
+      const id = String(type || "").trim();
+      if (!id || seenIds[id] || isSystemWorkType(id)) return;
+      addCustom({ id: id, label: id, isSystem: false });
+    }
+    (sites || []).forEach(function (site) { harvest(site && site.type); });
+    (teams || []).forEach(function (team) { harvest(team && team.workType); });
+    return list;
+  }
+
+  function customWorkTypes(raw, sites, teams) {
+    return normalizeWorkTypes(raw, sites, teams).filter(function (row) { return !row.isSystem; });
+  }
+
+  function findWorkType(types, idOrLabel) {
+    const needle = String(idOrLabel || "").trim();
+    if (!needle) return null;
+    const list = types || [];
+    const byId = list.find(function (row) { return row.id === needle; });
+    if (byId) return byId;
+    const key = workTypeKey(needle);
+    return list.find(function (row) { return workTypeKey(row.label) === key; }) || null;
+  }
+
+  function workTypeLabelOf(types, type) {
+    const found = findWorkType(types, type);
+    if (found) return found.label;
+    if (type === "daily") return "รายวัน";
+    if (type === "contract") return "งานเหมา";
+    if (type === "construction" || !type) return "ก่อสร้าง";
+    return String(type);
+  }
+
   function boolish(value, fallback) {
     if (value === true || value === "true" || value === 1 || value === "1") return true;
     if (value === false || value === "false" || value === 0 || value === "0") return false;
@@ -659,6 +747,7 @@
       categories: finance.categories,
       accounts: finance.accounts,
       dailyPlans: dailyPlans,
+      workTypes: DEFAULT_WORK_TYPES.map(cloneWorkType),
       nextWorkerSeq: seq,
       seededAt: new Date().toISOString()
     };
@@ -901,6 +990,14 @@
     roundMoney: roundMoney,
     placeholderPhoto: placeholderPhoto,
     defaultCategories: defaultCategories,
-    defaultAccounts: defaultAccounts
+    defaultAccounts: defaultAccounts,
+    defaultWorkTypes: function () { return DEFAULT_WORK_TYPES.map(cloneWorkType); },
+    normalizeWorkTypeLabel: normalizeWorkTypeLabel,
+    normalizeWorkTypes: normalizeWorkTypes,
+    customWorkTypes: customWorkTypes,
+    findWorkType: findWorkType,
+    workTypeLabelOf: workTypeLabelOf,
+    isSystemWorkType: isSystemWorkType,
+    usesConstructionPhases: usesConstructionPhases
   };
 })(window);
