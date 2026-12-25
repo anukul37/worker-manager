@@ -9,9 +9,9 @@
     { id: "plans", label: "แผนงานรายวัน", sub: "วางแผนทีม ติดตามสถานะ และเทียบคนมาจริงกับแผน", icon: "plan" },
     { id: "construction", label: "งานก่อสร้าง", sub: "ความคืบหน้ารายเฟส งบค่าแรง และรูปหน้างาน", icon: "build" },
     { id: "contracts", label: "งานเหมา", sub: "ทะเบียนสัญญา งวดงาน ประกันผลงาน และ VO", icon: "file" },
-    { id: "advances", label: "งานเบิกรายคน", sub: "เบิกเงินรายคน ตรวจวงเงิน และคิวอนุมัติ", icon: "cash" },
+    { id: "advances", label: "ค่าแรงคนงาน", sub: "สรุปจ่ายค่าแรง เบิกเงินรายคน และเงินเพิ่มพิเศษ", icon: "cash" },
     { id: "finance", label: "รายรับ–รายจ่าย", sub: "เงินเข้า เงินออก หมวดหมู่ และกระแสเงินสดรายไซต์", icon: "ledger" },
-    { id: "setup", label: "เพิ่มงาน / คนงาน", sub: "เพิ่มไซต์ คนงาน นำเข้าจำนวนมาก และทะเบียน", icon: "users" }
+    { id: "setup", label: "ฐานข้อมูล", sub: "ไซต์ คนงาน เรท OT กลาง และอัตราค่าแรงรายคน", icon: "users" }
   ];
 
   const ICONS = {
@@ -44,11 +44,28 @@
     advanceFilter: "all",
     advanceWorkerQuery: "",
     advanceWorkerId: "",
+    advanceTeamId: "",
     advanceType: "wage",
     advanceAmount: 500,
     advanceNote: "",
     advanceOverride: "",
     advanceSlip: "",
+    payrollTab: "summary",
+    payTeamId: "",
+    payPeriod: "",
+    payStart: "",
+    payEnd: "",
+    bonusTeamId: "",
+    bonusQuery: "",
+    bonusCategory: "travel",
+    bonusReason: "",
+    bonusDate: "",
+    bonusDrafts: {},
+    rateQuery: "",
+    rateTeamId: "",
+    rateDrafts: {},
+    otDraft: null,
+    setupTab: "registry",
     dirQuery: "",
     dirTeam: "",
     dirType: "",
@@ -101,6 +118,25 @@
 
   function baht(n) {
     return "฿" + Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 0 });
+  }
+
+  function money(n) {
+    const rounding = state.data && state.data.otSettings && state.data.otSettings.rounding;
+    const digits = rounding === "exact" ? 2 : 0;
+    return "฿" + Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: digits, minimumFractionDigits: digits });
+  }
+
+  function moneyPreview(n, settings) {
+    const digits = settings && settings.rounding === "exact" ? 2 : 2;
+    return "฿" + Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: digits, minimumFractionDigits: 0 });
+  }
+
+  function otSettings() {
+    return MockData.normalizeOtSettings(state.data && state.data.otSettings);
+  }
+
+  function workerWage(worker, status, otHours) {
+    return API.wageBreakdown(worker ? worker.dailyRate : 0, status, otHours, worker, otSettings());
   }
 
   function today() { return API.todayIso(); }
@@ -376,7 +412,7 @@
     }).join("");
     $("sideNav").innerHTML = html;
     $("bottomNav").innerHTML = NAV.map(function (item) {
-      const short = { overview: "ภาพรวม", attendance: "เช็กชื่อ", plans: "แผนงาน", construction: "ก่อสร้าง", contracts: "งานเหมา", advances: "เบิกเงิน", finance: "การเงิน", setup: "จัดการ" }[item.id];
+      const short = { overview: "ภาพรวม", attendance: "เช็กชื่อ", plans: "แผนงาน", construction: "ก่อสร้าง", contracts: "งานเหมา", advances: "ค่าแรง", finance: "การเงิน", setup: "ฐานข้อมูล" }[item.id];
       return '<button type="button" data-view="' + item.id + '" class="' + (state.view === item.id ? "active" : "") + '">' +
         ICONS[item.icon] + "<span>" + short + "</span></button>";
     }).join("");
@@ -538,7 +574,7 @@
       if (a.status === "half") half += 1;
       if (a.status === "absent") absent += 1;
       ot += Number(a.otHours) || 0;
-      wage += Number(a.wage) || 0;
+      wage += workerWage(w, a.status, a.otHours).total;
     });
     return { total: members.length, present: present, half: half, absent: absent, ot: ot, wage: wage, marked: marked };
   }
@@ -563,7 +599,7 @@
     const rows = visible.map(function (w) {
       const a = attOf(state.attendanceDate, w.id) || { status: "", otHours: 0, wage: 0 };
       const y = attOf(yesterday(), w.id);
-      const wage = a.status ? API.wageOf(w.dailyRate, a.status, a.otHours) : 0;
+      const wage = a.status ? workerWage(w, a.status, a.otHours).total : 0;
       const otHours = Number(a.otHours || 0);
       const yesterdayText = y ? statusLabel(y.status) + (y.otHours ? " · OT " + y.otHours + " ชม." : "") : "";
       const yesterdayHtml = y
@@ -592,7 +628,7 @@
           }).join("") +
         "</select></label>" +
         "</div>" +
-        '<div class="wage-preview num">' + (w.dailyRate ? baht(wage) : "งานเหมา") + "</div>" +
+        '<div class="wage-preview num">' + (w.dailyRate ? money(wage) : "งานเหมา") + "</div>" +
       "</article>";
     }).join("");
 
@@ -617,10 +653,10 @@
         '<div class="metric"><span>ขาด</span><b class="num">' + roll.absent + "</b></div>" +
         '<div class="metric"><span>ครึ่งวัน</span><b class="num">' + roll.half + "</b></div>" +
         '<div class="metric"><span>OT</span><b class="num">' + roll.ot + " ชม.</b></div>" +
-        '<div class="metric"><span>ยอดค่าแรงวันนี้</span><b class="num">' + baht(roll.wage) + "</b></div>" +
+        '<div class="metric"><span>ยอดค่าแรงวันนี้</span><b class="num">' + money(roll.wage) + "</b></div>" +
         '<div class="metric"><span>บันทึกแล้ว</span><b class="num">' + roll.marked + " / " + roll.total + "</b></div>" +
       "</section>" +
-      '<section class="worker-list">' + (rows || '<div class="card empty">' + (members.length ? "ไม่พบคนงานตามคำค้น หรือถูกซ่อนด้วยตัวกรอง" : "ทีมนี้ยังไม่มีคนงาน เพิ่มคนงานได้ที่เมนูเพิ่มงาน / คนงาน") + "</div>") + "</section>" +
+      '<section class="worker-list">' + (rows || '<div class="card empty">' + (members.length ? "ไม่พบคนงานตามคำค้น หรือถูกซ่อนด้วยตัวกรอง" : "ทีมนี้ยังไม่มีคนงาน เพิ่มคนงานได้ที่เมนูฐานข้อมูล") + "</div>") + "</section>" +
       '<section class="card"><div class="card-head"><h2>บันทึกผลงานรายวันของทีม</h2><span class="note">' + esc(team ? team.name : "") + "</span></div>" +
         '<div class="form-grid"><div class="field span-2"><label>สรุปผลงานวันนี้</label><textarea id="teamOutput" placeholder="เช่น เทพื้นชั้น 2 โซน A เสร็จ 80%"></textarea></div>' +
         '<div class="field span-2"><label>แนบรูปหน้างาน (สูงสุด 4 รูป)</label><input id="teamPhotos" type="file" accept="image/*" multiple></div></div>' +
@@ -640,7 +676,7 @@
     const sites = state.data.sites.filter(function (s) { return s.type === "construction"; });
     if (!state.siteId && sites[0]) state.siteId = sites[0].id;
     const site = siteById(state.siteId) || sites[0];
-    if (!site) return '<div class="card empty">ยังไม่มีไซต์ก่อสร้าง กดเพิ่มงานใหม่ได้ที่เมนูเพิ่มงาน / คนงาน</div>';
+    if (!site) return '<div class="card empty">ยังไม่มีไซต์ก่อสร้าง กดเพิ่มงานใหม่ได้ที่เมนูฐานข้อมูล</div>';
     const teams = state.data.teams.filter(function (t) { return t.siteId === site.id; });
     const phases = sitePhases(site);
     if (!state.progPhaseName || !phases.some(function (p) { return p.name === state.progPhaseName; })) {
@@ -756,49 +792,217 @@
     );
   }
 
-  function earnedThisMonth(workerId) {
-    const start = today().slice(0, 8) + "01";
-    return state.data.attendance
-      .filter(function (a) { return a.workerId === workerId && a.date >= start && a.date <= today(); })
-      .reduce(function (s, a) { return s + (Number(a.wage) || 0); }, 0);
+  function monthEndIso(ym) {
+    const y = Number(ym.slice(0, 4));
+    const m = Number(ym.slice(5, 7));
+    const last = new Date(y, m, 0).getDate();
+    return ym + "-" + String(last).padStart(2, "0");
   }
 
-  function advancedThisMonth(workerId) {
-    const start = today().slice(0, 8) + "01";
-    return state.data.advances
-      .filter(function (a) {
-        return a.workerId === workerId && (a.status === "approved" || a.status === "deducted" || a.status === "pending") && String(a.createdAt).slice(0, 10) >= start;
-      })
-      .reduce(function (s, a) { return s + (Number(a.amount) || 0); }, 0);
+  function currentPayPeriodKey() {
+    if (state.payPeriod) return state.payPeriod;
+    return Number(today().slice(8, 10)) <= 15 ? "r1" : "r2";
+  }
+
+  function payPeriodRange() {
+    const ym = today().slice(0, 7);
+    const key = currentPayPeriodKey();
+    if (key === "r1") return { start: ym + "-01", end: ym + "-15", label: "รอบ 1 (วันที่ 1–15)" };
+    if (key === "r2") return { start: ym + "-16", end: monthEndIso(ym), label: "รอบ 2 (วันที่ 16–สิ้นเดือน)" };
+    if (key === "month") return { start: ym + "-01", end: monthEndIso(ym), label: "ทั้งเดือน" };
+    const start = state.payStart || (ym + "-01");
+    const end = state.payEnd || today();
+    return { start: start, end: end, label: "กำหนดเอง " + start + " ถึง " + end };
+  }
+
+  function bonusesInRange(workerId, start, end) {
+    return (state.data.bonuses || []).filter(function (b) {
+      return (!workerId || b.workerId === workerId) && b.date >= start && b.date <= end;
+    });
+  }
+
+  function bonusSum(workerId, start, end) {
+    return bonusesInRange(workerId, start, end).reduce(function (s, b) { return s + (Number(b.amount) || 0); }, 0);
+  }
+
+  function advancesInRange(workerId, start, end) {
+    return (state.data.advances || []).filter(function (a) {
+      const day = String(a.createdAt || "").slice(0, 10);
+      return a.workerId === workerId && (a.status === "approved" || a.status === "deducted" || a.status === "pending") && day >= start && day <= end;
+    }).reduce(function (s, a) { return s + (Number(a.amount) || 0); }, 0);
+  }
+
+  function workerPeriodPay(worker, start, end) {
+    let days = 0;
+    let base = 0;
+    let otHours = 0;
+    let otPay = 0;
+    let wage = 0;
+    let ruleLabel = MockData.resolveOtRule(worker, otSettings()).label;
+    (state.data.attendance || []).forEach(function (a) {
+      if (a.workerId !== worker.id || a.date < start || a.date > end) return;
+      const part = workerWage(worker, a.status, a.otHours);
+      if (a.status === "present") days += 1;
+      if (a.status === "half") days += 0.5;
+      base += part.base;
+      otHours += part.otHours;
+      otPay += part.otPay;
+      wage += part.total;
+      ruleLabel = part.ruleLabel;
+    });
+    const bonus = bonusSum(worker.id, start, end);
+    const advanced = advancesInRange(worker.id, start, end);
+    const net = wage + bonus - advanced;
+    return {
+      days: days,
+      base: base,
+      otHours: otHours,
+      otPay: otPay,
+      wage: wage,
+      bonus: bonus,
+      advanced: advanced,
+      net: net,
+      ruleLabel: ruleLabel,
+      status: net > 0 ? "รอจ่าย" : (wage || bonus || advanced ? "หักครบ / ไม่มียอด" : "ไม่มีรายได้")
+    };
+  }
+
+  function earnedThisPeriod(workerId) {
+    const worker = workerById(workerId);
+    if (!worker) return 0;
+    const range = payPeriodRange();
+    const pay = workerPeriodPay(worker, range.start, range.end);
+    return pay.wage + pay.bonus;
+  }
+
+  function advancedThisPeriod(workerId) {
+    const range = payPeriodRange();
+    return advancesInRange(workerId, range.start, range.end);
+  }
+
+  function payrollToolbar() {
+    return '<section class="card"><div class="subtabs">' +
+      [["summary", "สรุปจ่ายค่าแรง"], ["advances", "เบิกเงินรายคน"], ["bonuses", "เงินเพิ่มพิเศษ"]].map(function (t) {
+        return '<button class="btn sm' + (state.payrollTab === t[0] ? " on" : "") + '" data-pay-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
+      }).join("") +
+      "</div></section>";
+  }
+
+  function payrollSummaryHtml() {
+    const range = payPeriodRange();
+    const workers = (state.data.workers || []).filter(function (w) {
+      if (w.active === false) return false;
+      if (state.payTeamId && w.teamId !== state.payTeamId) return false;
+      return true;
+    });
+    const rows = workers.map(function (w) {
+      return { worker: w, team: teamById(w.teamId), pay: workerPeriodPay(w, range.start, range.end) };
+    });
+    const totals = rows.reduce(function (acc, row) {
+      acc.base += row.pay.base;
+      acc.otHours += row.pay.otHours;
+      acc.otPay += row.pay.otPay;
+      acc.bonus += row.pay.bonus;
+      acc.advanced += row.pay.advanced;
+      acc.net += row.pay.net;
+      return acc;
+    }, { base: 0, otHours: 0, otPay: 0, bonus: 0, advanced: 0, net: 0 });
+    const maxBar = Math.max.apply(null, rows.map(function (r) { return r.pay.base + r.pay.otPay + r.pay.bonus; }).concat([1]));
+    const bars = rows.filter(function (r) { return r.pay.base + r.pay.otPay + r.pay.bonus > 0; }).slice(0, 24).map(function (r) {
+      const total = r.pay.base + r.pay.otPay + r.pay.bonus;
+      const scale = Math.round((total / maxBar) * 100);
+      const b = total ? Math.round((r.pay.base / total) * 100) : 0;
+      const o = total ? Math.round((r.pay.otPay / total) * 100) : 0;
+      const n = Math.max(0, 100 - b - o);
+      return '<div class="pay-bar-row"><span>' + esc(r.worker.name) + '</span><div class="pay-stack" style="width:' + scale + '%">' +
+        '<i class="pay-base" style="width:' + b + '%"></i><i class="pay-ot" style="width:' + o + '%"></i><i class="pay-bonus" style="width:' + n + '%"></i>' +
+        "</div><b class='num'>" + money(total) + "</b></div>";
+    }).join("");
+
+    return (
+      '<section class="card"><div class="toolbar payroll-filters">' +
+        '<div class="field"><label>ทีม</label><select id="payTeam"><option value="">ทุกทีม</option>' +
+          state.data.teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.payTeamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") +
+        "</select></div>" +
+        '<div class="field"><label>รอบจ่าย</label><select id="payPeriod">' +
+          [["r1", "รอบ 1 · วันที่ 1–15"], ["r2", "รอบ 2 · วันที่ 16–สิ้นเดือน"], ["month", "ทั้งเดือน"], ["custom", "กำหนดช่วงเอง"]].map(function (p) {
+            return '<option value="' + p[0] + '"' + (currentPayPeriodKey() === p[0] ? " selected" : "") + ">" + p[1] + "</option>";
+          }).join("") +
+        "</select></div>" +
+        (currentPayPeriodKey() === "custom"
+          ? '<div class="field"><label>จากวันที่</label><input id="payStart" type="date" value="' + esc(range.start) + '"></div>' +
+            '<div class="field"><label>ถึงวันที่</label><input id="payEnd" type="date" value="' + esc(range.end) + '"></div>'
+          : "") +
+        '<button class="btn sm" data-go="setup" data-setup-tab="ot" data-focus="otSettingsCard" type="button">แก้เรทในหน้าฐานข้อมูล</button>' +
+      '</div><p class="note" style="margin:10px 0 0">' + esc(range.label) + " · " + esc(range.start) + " ถึง " + esc(range.end) + "</p></section>" +
+      '<section class="grid kpi-grid">' +
+        kpiCard("ค่าแรงปกติ + OT", money(totals.base + totals.otPay), "OT " + totals.otHours + " ชม. · " + money(totals.otPay), "amber", "฿") +
+        kpiCard("เงินเพิ่มพิเศษรวม", money(totals.bonus), rows.filter(function (r) { return r.pay.bonus > 0; }).length + " คนได้รับเงินเพิ่ม", "emerald", "+") +
+        kpiCard("หักเงินเบิกรายคน", money(totals.advanced), "รวมรายการรออนุมัติ อนุมัติแล้ว และหักแล้ว", "rose", "−") +
+        kpiCard("ยอดสุทธิต้องจ่าย", money(totals.net), "ค่าแรง + OT + เงินเพิ่ม − เบิก", "navy", "Σ") +
+      "</section>" +
+      '<section class="card"><div class="card-head"><h2>สัดส่วนค่าแรงปกติ · OT · เงินเพิ่ม</h2><span class="note">แท่งสีตามคนงาน</span></div>' +
+        '<div class="pay-legend"><span><i class="pay-base"></i>ค่าแรงปกติ</span><span><i class="pay-ot"></i>OT</span><span><i class="pay-bonus"></i>เงินเพิ่ม</span></div>' +
+        '<div class="pay-bars">' + (bars || '<div class="empty">ยังไม่มียอดค่าแรงในช่วงนี้</div>') + "</div></section>" +
+      '<section class="card"><div class="card-head"><h2>สรุปรายคน</h2><span class="note num">' + rows.length + " คน</span></div>" +
+        '<div class="table-wrap"><table class="compact payroll-table"><thead><tr><th>คนงาน</th><th>ทีม</th><th>วันมา</th><th>ค่าแรงปกติ</th><th>OT (ชม.)</th><th>สูตร OT ที่ใช้</th><th>ค่า OT</th><th>เงินเพิ่ม</th><th>หักเบิก</th><th>จ่ายสุทธิ</th><th>สถานะ</th></tr></thead><tbody>' +
+          (rows.length ? rows.map(function (r) {
+            return "<tr><td><strong>" + esc(r.worker.name) + "</strong><div class='note'>" + esc(r.worker.code) + "</div></td><td>" +
+              esc(r.team ? r.team.name : "—") + "</td><td class='num'>" + r.pay.days + "</td><td class='num'>" + money(r.pay.base) +
+              "</td><td class='num'>" + r.pay.otHours + "</td><td>" + esc(r.pay.ruleLabel) + "</td><td class='num'>" + money(r.pay.otPay) +
+              "</td><td class='num'>" + money(r.pay.bonus) + "</td><td class='num'>" + money(r.pay.advanced) +
+              "</td><td class='num'><strong>" + money(r.pay.net) + "</strong></td><td><span class='status " + (r.pay.net > 0 ? "pending" : "approved") + "'>" +
+              esc(r.pay.status) + "</span></td></tr>";
+          }).join("") : '<tr><td colspan="11" class="empty">ไม่พบคนงานตามตัวกรอง</td></tr>') +
+        "</tbody></table></div></section>"
+    );
   }
 
   function advancesHtml() {
     const q = state.advanceWorkerQuery.trim().toLowerCase();
     const picks = state.data.workers.filter(function (w) {
       if (w.active === false) return false;
+      if (state.advanceTeamId && w.teamId !== state.advanceTeamId) return false;
       if (!q) return true;
       return (w.name + " " + w.code + " " + w.role).toLowerCase().indexOf(q) >= 0;
-    }).slice(0, 12);
+    });
+    const recentIds = [];
+    (state.data.advances || []).forEach(function (a) {
+      if (recentIds.indexOf(a.workerId) < 0) recentIds.push(a.workerId);
+    });
+    const recent = recentIds.slice(0, 8).map(workerById).filter(Boolean);
     const selected = workerById(state.advanceWorkerId);
-    const earned = selected ? earnedThisMonth(selected.id) : 0;
-    const advanced = selected ? advancedThisMonth(selected.id) : 0;
+    const earned = selected ? earnedThisPeriod(selected.id) : 0;
+    const advanced = selected ? advancedThisPeriod(selected.id) : 0;
     const remain = earned - advanced;
     const over = selected && state.advanceAmount > remain;
     const filtered = state.data.advances.filter(function (a) {
-      return state.advanceFilter === "all" || a.status === state.advanceFilter;
+      if (state.advanceFilter !== "all" && a.status !== state.advanceFilter) return false;
+      if (!state.advanceTeamId) return true;
+      const w = workerById(a.workerId);
+      return w && w.teamId === state.advanceTeamId;
     });
 
     return (
       '<section class="grid advances-layout"><article class="card"><div class="card-head"><h2>บันทึกเบิกเงินรายคน</h2></div>' +
-        '<div class="field"><label>ค้นหาคนงานจากชื่อ รหัส หรือตำแหน่ง</label><input id="advSearch" class="search" placeholder="เช่น วิชัย หรือ W-002" value="' + esc(state.advanceWorkerQuery) + '"></div>' +
-        '<div class="worker-pick" style="margin-top:8px">' + picks.map(function (w) {
+        '<div class="toolbar">' +
+          '<div class="field"><label>ทีม</label><select id="advTeam"><option value="">ทุกทีม</option>' +
+            state.data.teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.advanceTeamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") +
+          "</select></div>" +
+          '<div class="field" style="flex:1"><label>ค้นหาคนงานจากชื่อ รหัส หรือตำแหน่ง</label><input id="advSearch" class="search" placeholder="เช่น วิชัย หรือ W-002" value="' + esc(state.advanceWorkerQuery) + '"></div>' +
+        "</div>" +
+        (recent.length ? '<div class="quick-amounts" style="margin-top:10px">' + recent.map(function (w) {
+          return '<button class="chip' + (w.id === state.advanceWorkerId ? " on" : "") + '" data-pick-worker="' + w.id + '" type="button">' + esc(w.name) + "</button>";
+        }).join("") + "</div>" : "") +
+        '<div class="worker-pick" style="margin-top:8px">' + (picks.length ? picks.map(function (w) {
           return '<button type="button" data-pick-worker="' + w.id + '" class="' + (w.id === state.advanceWorkerId ? "on" : "") + '"><strong>' +
             esc(w.name) + "</strong> · " + esc(w.code) + " · " + esc(w.role) + "</button>";
-        }).join("") + "</div>" +
+        }).join("") : '<div class="empty">ไม่พบคนงานตามตัวกรอง</div>') + "</div>" +
         (selected ? '<div class="banner ' + (over ? "warn" : "ok") + '" style="margin-top:12px"><div><strong>' + esc(selected.name) +
-          "</strong><div>ยอดสะสมรอบนี้ " + baht(earned) + " − เบิกไปแล้ว " + baht(advanced) + " = คงเหลือเบิกได้สูงสุด <b class='num'>" + baht(remain) +
+          "</strong><div>รายได้รอบนี้ (ค่าแรงปกติ + OT + เงินเพิ่ม) " + money(earned) + " − เบิกไปแล้ว " + money(advanced) + " = คงเหลือเบิกได้สูงสุด <b class='num'>" + money(remain) +
           "</b></div></div>" + (over ? '<span class="status rejected">เกินวงเงิน</span>' : '<span class="status approved">อยู่ในวงเงิน</span>') + "</div>"
           : '<div class="banner info" style="margin-top:12px">เลือกคนงานก่อน จึงจะตรวจวงเงินเบิกได้</div>') +
+        (over ? '<div class="banner warn" style="margin-top:8px">ยอดที่กรอกเกินวงเงินคงเหลือ กรุณาลดจำนวนหรือใส่หมายเหตุอนุมัติเกินวงเงิน</div>' : "") +
         '<div class="form-grid" style="margin-top:12px">' +
           '<div class="field"><label>ประเภทการเบิก</label><select id="advType"><option value="wage"' + (state.advanceType === "wage" ? " selected" : "") +
             '>เบิกล่วงหน้าค่าแรง</option><option value="contract"' + (state.advanceType === "contract" ? " selected" : "") +
@@ -806,7 +1010,7 @@
           '<div class="field"><label>จำนวนเงิน</label><input id="advAmount" type="number" min="0" value="' + esc(state.advanceAmount) + '"></div>' +
           '<div class="field span-2"><label>จำนวนด่วน</label><div class="quick-amounts">' +
             [300, 500, 1000, 2000].map(function (n) {
-              return '<button class="chip' + (Number(state.advanceAmount) === n ? " on" : "") + '" data-amount="' + n + '" type="button">' + n.toLocaleString("th-TH") + " ฿</button>";
+              return '<button class="chip' + (Number(state.advanceAmount) === n ? " on" : "") + '" data-amount="' + n + '" type="button">฿' + n.toLocaleString("th-TH") + "</button>";
             }).join("") +
           "</div></div>" +
           '<div class="field span-2"><label>หมายเหตุ</label><input id="advNote" value="' + esc(state.advanceNote) + '" placeholder="เหตุผลการเบิก"></div>' +
@@ -814,14 +1018,14 @@
           '<div class="field span-2"><label>แนบสลิป / ใบเสร็จ</label><input id="advSlip" type="file" accept="image/*"></div>' +
         "</div>" +
         (state.advanceSlip ? '<div class="thumbs"><button type="button" data-lightbox="' + esc(state.advanceSlip) + '" data-title="สลิป"><img src="' + esc(state.advanceSlip) + '" alt="สลิป"></button></div>' : "") +
-        '<div class="actions" style="margin-top:12px"><button class="btn primary" id="saveAdvance" type="button">ส่งคำขอเบิก</button></div>' +
-      '</article><article class="card"><div class="card-head"><h2>คิวอนุมัติ</h2><button class="btn emerald sm" id="approveAll" type="button">อนุมัติทั้งหมดที่รอ</button></div>' +
+        '<div class="save-bar"><button class="btn finance-new-btn" id="saveAdvance" type="button">ส่งคำขอเบิก</button></div>' +
+      '</article><article class="card"><div class="card-head"><h2>รายการเบิกล่าสุด / คิวอนุมัติ</h2><button class="btn emerald sm" id="approveAll" type="button">อนุมัติทั้งหมดที่รอ</button></div>' +
         '<div class="filter-pills">' +
           [["all", "ทั้งหมด"], ["pending", "รออนุมัติ"], ["approved", "อนุมัติแล้ว"], ["deducted", "หักรอบจ่ายแล้ว"], ["rejected", "ไม่อนุมัติ"]].map(function (f) {
             return '<button class="chip filter-pill' + (state.advanceFilter === f[0] ? " on" : "") + '" data-filter="' + f[0] + '" type="button">' + f[1] + "</button>";
           }).join("") +
         "</div>" +
-        '<div style="margin-top:12px">' +
+        '<div class="advance-list" style="margin-top:12px">' +
           (filtered.length ? filtered.map(function (a) {
             const w = workerById(a.workerId);
             return '<article class="advance-card"><div class="advance-card-top"><div><strong>' + esc(w ? w.name : a.workerId) +
@@ -835,6 +1039,88 @@
           }).join("") : '<div class="empty">ไม่มีรายการในตัวกรองนี้</div>') +
         "</div></article></section>"
     );
+  }
+
+  function bonusDraftStats(visible) {
+    let filled = 0;
+    let sum = 0;
+    Object.keys(state.bonusDrafts || {}).forEach(function (id) {
+      const amount = Number(state.bonusDrafts[id]);
+      if (amount > 0) {
+        filled += 1;
+        sum += amount;
+      }
+    });
+    return { shown: visible.length, filled: filled, sum: sum };
+  }
+
+  function bonusesHtml() {
+    if (!state.bonusDate) state.bonusDate = today();
+    const range = payPeriodRange();
+    const q = state.bonusQuery.trim().toLowerCase();
+    const visible = (state.data.workers || []).filter(function (w) {
+      if (w.active === false) return false;
+      if (state.bonusTeamId && w.teamId !== state.bonusTeamId) return false;
+      if (q && (w.name + " " + w.code + " " + w.role).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+    const stats = bonusDraftStats(visible);
+    const periodBonuses = bonusesInRange("", range.start, range.end);
+    const byCat = {};
+    MockData.bonusCategories.forEach(function (c) { byCat[c.id] = 0; });
+    periodBonuses.forEach(function (b) { byCat[b.category] = (byCat[b.category] || 0) + (Number(b.amount) || 0); });
+    const catTotal = Object.keys(byCat).reduce(function (s, k) { return s + byCat[k]; }, 0) || 1;
+    const catBars = MockData.bonusCategories.map(function (c) {
+      const pct = Math.round((byCat[c.id] / catTotal) * 100);
+      return '<div class="pay-bar-row"><span>' + esc(c.label) + '</span><div class="pay-stack"><i class="pay-bonus" style="width:' + pct + '%"></i></div><b class="num">' + money(byCat[c.id]) + "</b></div>";
+    }).join("");
+
+    return (
+      '<section class="card"><div class="bonus-toolbar">' +
+        '<div class="field"><label>กรองตามทีม</label><select id="bonusTeam"><option value="">ทุกทีม</option>' +
+          state.data.teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.bonusTeamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") +
+        "</select></div>" +
+        '<div class="field"><label>ค้นหาชื่อ / รหัส</label><input id="bonusQuery" class="search" placeholder="ชื่อหรือรหัสคนงาน" value="' + esc(state.bonusQuery) + '"></div>' +
+        '<div class="field"><label>ประเภทเงินเพิ่ม</label><select id="bonusCategory">' +
+          MockData.bonusCategories.map(function (c) { return '<option value="' + c.id + '"' + (c.id === state.bonusCategory ? " selected" : "") + ">" + esc(c.label) + "</option>"; }).join("") +
+        "</select></div>" +
+        '<div class="field"><label>เหตุผล / งานที่ทำ (ใช้ร่วมกัน)</label><input id="bonusReason" value="' + esc(state.bonusReason) + '" placeholder="เช่น ปิดงานโซน A ก่อนกำหนด"></div>' +
+        '<div class="field"><label>วันที่</label><input id="bonusDate" type="date" value="' + esc(state.bonusDate) + '"></div>' +
+      "</div></section>" +
+      '<section class="card"><div class="card-head"><h2>กรอกเงินเพิ่มรายคน</h2><span class="note">เว้นว่างเพื่อข้ามคนนั้น</span></div>' +
+        '<div class="bonus-summary" id="bonusSummary">แสดง ' + stats.shown + " คน · กรอกยอดแล้ว " + stats.filled + " คน (รวม " + money(stats.sum) + ")</div>" +
+        '<div class="save-bar bonus-save-bar">' +
+          '<button class="btn" id="clearBonusDrafts" type="button">ล้างยอดที่กรอก</button>' +
+          '<button class="btn finance-new-btn" id="saveBonuses" type="button">บันทึกเงินเพิ่ม (' + stats.filled + " คน · " + money(stats.sum) + ")</button>" +
+        "</div>" +
+        '<div class="bonus-list" style="margin-top:12px">' + (visible.length ? visible.map(function (w) {
+          const team = teamById(w.teamId);
+          const existing = bonusSum(w.id, range.start, range.end);
+          const draft = state.bonusDrafts[w.id] != null ? state.bonusDrafts[w.id] : "";
+          return '<div class="bonus-row"><div class="bonus-who"><strong>' + esc(w.name) + "</strong><small>" + esc(w.code) + " · " + esc(team ? team.name : "—") +
+            '</small></div><input class="control bonus-amount" data-bonus-worker="' + esc(w.id) + '" type="number" min="0" inputmode="decimal" placeholder="บาท" value="' + esc(draft) + '">' +
+            '<span class="note bonus-old">เดิม ' + money(existing) + "</span></div>";
+        }).join("") : '<div class="empty">ไม่พบคนงานตามตัวกรอง</div>') + "</div>" +
+      "</section>" +
+      '<section class="card"><div class="card-head"><h2>สัดส่วนเงินเพิ่มตามประเภท</h2></div><div class="pay-bars">' + catBars + "</div></section>" +
+      '<section class="card"><div class="card-head"><h2>รายการเงินเพิ่มพิเศษรอบนี้</h2><span class="note num">' + periodBonuses.length + " รายการ</span></div>" +
+        '<div class="table-wrap"><table class="compact"><thead><tr><th>วันที่</th><th>คนงาน</th><th>ประเภท</th><th>เหตุผล</th><th>จำนวน</th><th></th></tr></thead><tbody>' +
+          (periodBonuses.length ? periodBonuses.map(function (b) {
+            const w = workerById(b.workerId);
+            return "<tr><td>" + esc(b.date) + "</td><td>" + esc(w ? w.name : b.workerId) + "</td><td>" + esc(MockData.bonusCategoryLabel(b.category)) +
+              "</td><td>" + esc(b.reason || "—") + "</td><td class='num'>" + money(b.amount) +
+              "</td><td><button class='btn sm rose' data-del-bonus='" + esc(b.id) + "' type='button'>ลบ</button></td></tr>";
+          }).join("") : '<tr><td colspan="6" class="empty">ยังไม่มีเงินเพิ่มในรอบนี้</td></tr>') +
+        "</tbody></table></div></section>"
+    );
+  }
+
+  function payrollHtml() {
+    if (!state.payrollTab) state.payrollTab = "summary";
+    let body = payrollSummaryHtml();
+    if (state.payrollTab === "advances") body = advancesHtml();
+    if (state.payrollTab === "bonuses") body = bonusesHtml();
+    return payrollToolbar() + body;
   }
 
   function financeRows() {
@@ -1146,7 +1432,67 @@
       return true;
     });
 
-    return (
+    const settings = state.otDraft || otSettings();
+    const previewRates = [450, 600, 750];
+    const overrideOn = settings.allowWorkerOverride !== false;
+    const rateWorkers = (state.data.workers || []).filter(function (w) {
+      if (w.active === false) return false;
+      if (state.rateTeamId && w.teamId !== state.rateTeamId) return false;
+      const q = state.rateQuery.trim().toLowerCase();
+      if (q && (w.name + " " + w.code + " " + w.role).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+
+    if (!state.setupTab) state.setupTab = "registry";
+    const toolbar = '<section class="card"><div class="subtabs">' +
+      [["registry", "เพิ่มงาน / คนงาน & ทะเบียน"], ["ot", "ตั้งค่าเรท OT กลาง"], ["rates", "อัตราค่าแรงและเรท OT รายคน"]].map(function (t) {
+        return '<button class="btn sm' + (state.setupTab === t[0] ? " on" : "") + '" data-setup-tab="' + t[0] + '" type="button">' + t[1] + "</button>";
+      }).join("") +
+      "</div></section>";
+
+    const otHtml =
+      '<section class="card" id="otSettingsCard"><div class="card-head"><h2>ตั้งค่าเรท OT กลาง</h2><span class="note">ใช้สูตรเดียวกันทั้งเช็กชื่อ วงเงินเบิก และสรุปจ่ายค่าแรง</span></div>' +
+        '<div class="form-grid">' +
+          '<div class="field"><label>วิธีคิด OT</label><select id="otMode"><option value="multiplier"' + (settings.mode !== "fixed" ? " selected" : "") + '>ตัวคูณจากค่าแรงรายวัน ÷ ชม./วัน</option><option value="fixed"' + (settings.mode === "fixed" ? " selected" : "") + ">เหมาจ่ายบาท/ชม.</option></select></div>" +
+          '<div class="field"><label>ตัวคูณ</label><input id="otMultiplier" type="number" min="0" step="0.1" value="' + esc(settings.multiplier) + '"></div>' +
+          '<div class="field"><label>ชั่วโมงทำงานต่อวัน</label><input id="otHoursDay" type="number" min="1" step="0.5" value="' + esc(settings.workHoursPerDay) + '"></div>' +
+          '<div class="field"><label>เรทเหมาบาท/ชม.</label><input id="otFixedRate" type="number" min="0" value="' + esc(settings.fixedRate) + '"></div>' +
+          '<div class="field"><label>การปัดเศษ</label><select id="otRounding"><option value="round"' + (settings.rounding !== "exact" ? " selected" : "") + '>ปัดเป็นบาทเต็ม</option><option value="exact"' + (settings.rounding === "exact" ? " selected" : "") + ">ทศนิยม 2 ตำแหน่ง</option></select></div>" +
+        "</div>" +
+        '<div class="ot-toggles">' +
+          '<label class="toggle"><input id="otAllowOverride" type="checkbox"' + (settings.allowWorkerOverride ? " checked" : "") + "> อนุญาตให้กำหนดเรท OT เฉพาะคน</label>" +
+          '<label class="toggle"><input id="otAutoFinance" type="checkbox"' + (settings.autoSyncFinance ? " checked" : "") + "> ส่งยอดค่าแรง + OT + เงินเพิ่มเข้ารายรับ–รายจ่ายอัตโนมัติ</label>" +
+        "</div>" +
+        '<div class="ot-preview" id="otPreview">' + previewRates.map(function (rate) {
+          const hourly = MockData.otHourlyRate(rate, { otRule: "global" }, settings);
+          const twoPay = MockData.roundMoney(2 * hourly, settings.rounding);
+          return "<div><strong>" + baht(rate) + "/วัน</strong><div class='note'>OT/ชม. " + moneyPreview(hourly, settings) + " · OT 2 ชม. " + moneyPreview(twoPay, settings) + "</div></div>";
+        }).join("") + "</div>" +
+        '<div class="save-bar"><button class="btn finance-new-btn" id="saveOtSettings" type="button">บันทึกเรท OT กลาง</button></div></section>';
+
+    const ratesHtml =
+      '<section class="card" id="workerRatesCard"><div class="card-head"><h2>อัตราค่าแรงและเรท OT รายคน</h2><span class="note num">' + rateWorkers.length + " คน</span></div>" +
+        '<div class="dir-filters"><input class="search" id="rateQuery" placeholder="ค้นหาชื่อ รหัส หรือตำแหน่ง" value="' + esc(state.rateQuery) + '">' +
+        '<select class="control" id="rateTeam"><option value="">ทุกทีม</option>' + teams.map(function (t) { return '<option value="' + t.id + '"' + (t.id === state.rateTeamId ? " selected" : "") + ">" + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
+        '<div class="save-bar"><button class="btn finance-new-btn" id="saveWorkerRates" type="button">บันทึกค่าแรงและเรท OT รายคน</button></div>' +
+        '<div class="table-wrap rate-scroll" style="margin-top:12px"><table class="compact rate-table"><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ทีม</th><th>ค่าแรง/วัน</th><th>สูตร OT ที่ใช้</th><th>เรท OT/ชม.</th><th>OT 3 ชม.</th></tr></thead><tbody>' +
+          rateWorkers.map(function (w) {
+            const team = teamById(w.teamId);
+            const draft = state.rateDrafts[w.id] || {};
+            const dailyRate = draft.dailyRate != null ? draft.dailyRate : w.dailyRate;
+            const otRule = draft.otRule != null ? draft.otRule : (w.otRule || "global");
+            const previewWorker = { otRule: overrideOn ? otRule : "global" };
+            const hourly = MockData.otHourlyRate(dailyRate, previewWorker, settings);
+            const ot3 = MockData.roundMoney(3 * hourly, settings.rounding);
+            return "<tr><td>" + esc(w.code) + "</td><td>" + esc(w.name) + "</td><td>" + esc(team ? team.name : "—") +
+              "</td><td><input class='control rate-input' data-rate-draft='" + esc(w.id) + "' type='number' min='0' value='" + esc(dailyRate) + "'></td>" +
+              "<td><select class='control' data-ot-rule='" + esc(w.id) + "'" + (overrideOn ? "" : " disabled") + ">" +
+              MockData.otRuleOptions.map(function (opt) { return '<option value="' + opt.id + '"' + (otRule === opt.id ? " selected" : "") + ">" + esc(opt.label) + "</option>"; }).join("") +
+              "</select></td><td class='num'>" + moneyPreview(hourly, settings) + "</td><td class='num'>" + moneyPreview(ot3, settings) + "</td></tr>";
+          }).join("") +
+        "</tbody></table></div></section>";
+
+    const registryHtml =
       '<section class="grid two-col"><article class="card" id="jobForm"><div class="card-head"><h2>เพิ่มงาน / ไซต์ / สัญญาใหม่</h2></div><div class="form-grid">' +
         '<div class="field"><label>ประเภทงาน</label><select id="jobType"><option value="construction">ก่อสร้าง</option><option value="daily">รายวัน</option><option value="contract">งานเหมา</option></select></div>' +
         '<div class="field"><label>ชื่องาน</label><input id="jobName" placeholder="เช่น บ้านพักอาศัย บางนา"></div>' +
@@ -1188,8 +1534,12 @@
           }).join("") +
         "</tbody></table></div>" +
         (dir.length > 80 ? '<p class="note">แสดง 80 คนแรกจาก ' + dir.length + " คน ใช้ช่องค้นหาเพื่อเจาะจง</p>" : "") +
-      "</section>"
-    );
+      "</section>";
+
+    let body = registryHtml;
+    if (state.setupTab === "ot") body = otHtml;
+    if (state.setupTab === "rates") body = ratesHtml;
+    return toolbar + body;
   }
 
   const PLAN_STATUSES = [
@@ -1795,7 +2145,7 @@
     else if (state.view === "plans") view.innerHTML = plansHtml();
     else if (state.view === "construction") view.innerHTML = constructionHtml();
     else if (state.view === "contracts") view.innerHTML = contractsHtml();
-    else if (state.view === "advances") view.innerHTML = advancesHtml();
+    else if (state.view === "advances") view.innerHTML = payrollHtml();
     else if (state.view === "finance") view.innerHTML = financeHtml();
     else view.innerHTML = setupHtml();
     if (state.view === "overview") drawOverviewCharts();
@@ -1832,9 +2182,15 @@
     view.querySelectorAll("[data-go]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         state.view = btn.getAttribute("data-go");
+        const setupTab = btn.getAttribute("data-setup-tab");
+        const focus = btn.getAttribute("data-focus");
+        if (state.view === "setup") {
+          if (setupTab) state.setupTab = setupTab;
+          else if (focus === "otSettingsCard") state.setupTab = "ot";
+          else if (focus === "jobForm" || focus === "workerForm") state.setupTab = "registry";
+        }
         location.hash = state.view;
         render();
-        const focus = btn.getAttribute("data-focus");
         if (focus && $(focus)) $(focus).scrollIntoView({ behavior: "smooth", block: "start" });
       });
     });
@@ -1850,7 +2206,7 @@
     if (state.view === "plans") bindPlans();
     if (state.view === "construction") bindConstruction();
     if (state.view === "contracts") bindContracts();
-    if (state.view === "advances") bindAdvances();
+    if (state.view === "advances") bindPayroll();
     if (state.view === "finance") bindFinance();
     if (state.view === "setup") bindSetup();
   }
@@ -2052,7 +2408,97 @@
     });
   }
 
+  function readOtDraftFromForm() {
+    return MockData.normalizeOtSettings({
+      mode: $("otMode") ? $("otMode").value : "multiplier",
+      multiplier: $("otMultiplier") ? $("otMultiplier").value : 1.5,
+      workHoursPerDay: $("otHoursDay") ? $("otHoursDay").value : 8,
+      fixedRate: $("otFixedRate") ? $("otFixedRate").value : 120,
+      rounding: $("otRounding") ? $("otRounding").value : "round",
+      allowWorkerOverride: $("otAllowOverride") ? $("otAllowOverride").checked : true,
+      autoSyncFinance: $("otAutoFinance") ? $("otAutoFinance").checked : true
+    });
+  }
+
+  function refreshBonusSummary() {
+    const visibleCount = $("view").querySelectorAll(".bonus-row").length;
+    const stats = bonusDraftStats({ length: visibleCount });
+    stats.shown = visibleCount;
+    if ($("bonusSummary")) $("bonusSummary").textContent = "แสดง " + stats.shown + " คน · กรอกยอดแล้ว " + stats.filled + " คน (รวม " + money(stats.sum) + ")";
+    if ($("saveBonuses")) $("saveBonuses").textContent = "บันทึกเงินเพิ่ม (" + stats.filled + " คน · " + money(stats.sum) + ")";
+  }
+
+  function bindPayroll() {
+    $("view").querySelectorAll("[data-pay-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.payrollTab = btn.getAttribute("data-pay-tab");
+        render();
+      });
+    });
+    if (state.payrollTab === "summary") {
+      if ($("payTeam")) $("payTeam").addEventListener("change", function () { state.payTeamId = this.value; render(); });
+      if ($("payPeriod")) $("payPeriod").addEventListener("change", function () { state.payPeriod = this.value; render(); });
+      if ($("payStart")) $("payStart").addEventListener("change", function () { state.payStart = this.value; render(); });
+      if ($("payEnd")) $("payEnd").addEventListener("change", function () { state.payEnd = this.value; render(); });
+    }
+    if (state.payrollTab === "advances") bindAdvances();
+    if (state.payrollTab === "bonuses") bindBonuses();
+  }
+
+  function bindBonuses() {
+    if ($("bonusTeam")) $("bonusTeam").addEventListener("change", function () { state.bonusTeamId = this.value; render(); });
+    if ($("bonusQuery")) $("bonusQuery").addEventListener("input", function () {
+      state.bonusQuery = this.value;
+      const pos = this.selectionStart;
+      render();
+      const el = $("bonusQuery");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    });
+    if ($("bonusCategory")) $("bonusCategory").addEventListener("change", function () { state.bonusCategory = this.value; });
+    if ($("bonusReason")) $("bonusReason").addEventListener("input", function () { state.bonusReason = this.value; });
+    if ($("bonusDate")) $("bonusDate").addEventListener("change", function () { state.bonusDate = this.value; });
+    $("view").querySelectorAll("[data-bonus-worker]").forEach(function (input) {
+      input.addEventListener("input", function () {
+        const id = input.getAttribute("data-bonus-worker");
+        if (input.value === "") delete state.bonusDrafts[id];
+        else state.bonusDrafts[id] = input.value;
+        refreshBonusSummary();
+      });
+    });
+    if ($("clearBonusDrafts")) $("clearBonusDrafts").addEventListener("click", function () {
+      state.bonusDrafts = {};
+      render();
+    });
+    if ($("saveBonuses")) $("saveBonuses").addEventListener("click", function () {
+      const items = Object.keys(state.bonusDrafts).map(function (id) {
+        return { workerId: id, amount: Number(state.bonusDrafts[id]) || 0 };
+      }).filter(function (row) { return row.amount > 0; });
+      if (!items.length) return toast("ยังไม่มียอดเงินเพิ่มที่มากกว่า 0", true, true);
+      runSave(this, function () {
+        return API.mutate("saveBonusesBatch", {
+          date: state.bonusDate || today(),
+          category: state.bonusCategory,
+          reason: state.bonusReason,
+          items: items
+        });
+      }, "บันทึกสำเร็จ ✓ เงินเพิ่ม " + items.length + " คน", function (result) {
+        state.data = result.data;
+        state.bonusDrafts = {};
+        render();
+      }).catch(function () {});
+    });
+    $("view").querySelectorAll("[data-del-bonus]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (!window.confirm("ลบรายการเงินเพิ่มนี้หรือไม่")) return;
+        runSave(btn, function () {
+          return API.mutate("deleteBonus", { id: btn.getAttribute("data-del-bonus") });
+        }, "บันทึกสำเร็จ ✓ ลบเงินเพิ่มแล้ว").catch(function () {});
+      });
+    });
+  }
+
   function bindAdvances() {
+    if ($("advTeam")) $("advTeam").addEventListener("change", function () { state.advanceTeamId = this.value; render(); });
     $("advSearch").addEventListener("input", function () {
       state.advanceWorkerQuery = this.value;
       const pos = this.selectionStart;
@@ -2082,7 +2528,7 @@
     $("saveAdvance").addEventListener("click", function () {
       if (!state.advanceWorkerId) return toast("กรุณาเลือกคนงาน", true, true);
       if (!(state.advanceAmount > 0)) return toast("กรุณาใส่จำนวนเงิน", true, true);
-      const remain = earnedThisMonth(state.advanceWorkerId) - advancedThisMonth(state.advanceWorkerId);
+      const remain = earnedThisPeriod(state.advanceWorkerId) - advancedThisPeriod(state.advanceWorkerId);
       if (state.advanceAmount > remain && !state.advanceOverride.trim()) {
         return toast("ยอดเกินวงเงิน กรุณาใส่หมายเหตุอนุมัติเกินวงเงิน", true, true);
       }
@@ -2245,8 +2691,103 @@
     });
   }
 
+  function captureSetupDrafts() {
+    if ($("otMode")) state.otDraft = readOtDraftFromForm();
+    $("view").querySelectorAll("[data-rate-draft]").forEach(function (input) {
+      const id = input.getAttribute("data-rate-draft");
+      state.rateDrafts[id] = state.rateDrafts[id] || {};
+      state.rateDrafts[id].dailyRate = input.value;
+    });
+    $("view").querySelectorAll("[data-ot-rule]").forEach(function (sel) {
+      const id = sel.getAttribute("data-ot-rule");
+      state.rateDrafts[id] = state.rateDrafts[id] || {};
+      state.rateDrafts[id].otRule = sel.value;
+    });
+  }
+
   function bindSetup() {
-    $("saveJob").addEventListener("click", function () {
+    $("view").querySelectorAll("[data-setup-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        captureSetupDrafts();
+        state.setupTab = btn.getAttribute("data-setup-tab");
+        render();
+      });
+    });
+    ["otMode", "otMultiplier", "otHoursDay", "otFixedRate", "otRounding"].forEach(function (id) {
+      if ($(id)) $(id).addEventListener("input", function () {
+        state.otDraft = readOtDraftFromForm();
+        render();
+      });
+      if ($(id) && $(id).tagName === "SELECT") $(id).addEventListener("change", function () {
+        state.otDraft = readOtDraftFromForm();
+        render();
+      });
+    });
+    if ($("otAllowOverride")) $("otAllowOverride").addEventListener("change", function () {
+      state.otDraft = readOtDraftFromForm();
+      render();
+    });
+    if ($("otAutoFinance")) $("otAutoFinance").addEventListener("change", function () {
+      state.otDraft = readOtDraftFromForm();
+    });
+    if ($("saveOtSettings")) $("saveOtSettings").addEventListener("click", function () {
+      const payload = readOtDraftFromForm();
+      runOptimistic(this, function () {
+        state.data.otSettings = payload;
+        state.otDraft = null;
+      }, function () {
+        return API.mutate("saveOtSettings", { otSettings: payload });
+      }, "✓ บันทึกแล้ว · เรท OT กลาง").catch(function () {});
+    });
+    if ($("rateQuery")) $("rateQuery").addEventListener("input", function () {
+      state.rateQuery = this.value;
+      const pos = this.selectionStart;
+      render();
+      const el = $("rateQuery");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    });
+    if ($("rateTeam")) $("rateTeam").addEventListener("change", function () { state.rateTeamId = this.value; render(); });
+    $("view").querySelectorAll("[data-rate-draft]").forEach(function (input) {
+      input.addEventListener("input", function () {
+        const id = input.getAttribute("data-rate-draft");
+        state.rateDrafts[id] = state.rateDrafts[id] || {};
+        state.rateDrafts[id].dailyRate = input.value;
+      });
+      input.addEventListener("change", function () {
+        const id = input.getAttribute("data-rate-draft");
+        state.rateDrafts[id] = state.rateDrafts[id] || {};
+        state.rateDrafts[id].dailyRate = input.value;
+        render();
+      });
+    });
+    $("view").querySelectorAll("[data-ot-rule]").forEach(function (sel) {
+      sel.addEventListener("change", function () {
+        const id = sel.getAttribute("data-ot-rule");
+        state.rateDrafts[id] = state.rateDrafts[id] || {};
+        state.rateDrafts[id].otRule = sel.value;
+        render();
+      });
+    });
+    if ($("saveWorkerRates")) $("saveWorkerRates").addEventListener("click", function () {
+      const rows = Object.keys(state.rateDrafts).map(function (id) {
+        const worker = workerById(id);
+        const draft = state.rateDrafts[id] || {};
+        return {
+          id: id,
+          dailyRate: draft.dailyRate != null ? Number(draft.dailyRate) || 0 : (worker ? worker.dailyRate : 0),
+          otRule: draft.otRule != null ? draft.otRule : (worker && worker.otRule) || "global"
+        };
+      });
+      if (!rows.length) return toast("ยังไม่มีการแก้ไขค่าแรงหรือเรท OT", true, true);
+      runSave(this, function () {
+        return API.mutate("saveWorkerRatesBatch", { workers: rows });
+      }, "บันทึกสำเร็จ ✓ อัปเดตค่าแรง " + rows.length + " คน", function (result) {
+        state.data = result.data;
+        state.rateDrafts = {};
+        render();
+      }).catch(function () {});
+    });
+    if ($("saveJob")) $("saveJob").addEventListener("click", function () {
       const name = $("jobName").value.trim();
       if (!name) return toast("กรุณาใส่ชื่องาน", true, true);
       runSave(this, function () {
@@ -2262,7 +2803,7 @@
         });
       }, "บันทึกสำเร็จ ✓ เพิ่มงาน " + name).catch(function () {});
     });
-    $("saveWorker").addEventListener("click", function () {
+    if ($("saveWorker")) $("saveWorker").addEventListener("click", function () {
       const name = $("wkName").value.trim();
       if (!name) return toast("กรุณาใส่ชื่อคนงาน", true, true);
       runSave(this, function () {
@@ -2275,15 +2816,15 @@
         });
       }, "บันทึกสำเร็จ ✓ เพิ่มคนงาน " + name).catch(function () {});
     });
-    $("bulkTeam").addEventListener("change", function () { state.bulkTeamId = this.value; });
-    $("bulkText").addEventListener("input", function () {
+    if ($("bulkTeam")) $("bulkTeam").addEventListener("change", function () { state.bulkTeamId = this.value; });
+    if ($("bulkText")) $("bulkText").addEventListener("input", function () {
       state.bulkText = this.value;
       const pos = this.selectionStart;
       render();
       const el = $("bulkText");
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
-    $("saveBulk").addEventListener("click", function () {
+    if ($("saveBulk")) $("saveBulk").addEventListener("click", function () {
       const rows = parseBulk(state.bulkText).filter(function (r) { return r.ok; });
       if (!rows.length) return toast("ยังไม่มีรายชื่อที่นำเข้าได้", true, true);
       runSave(this, function () {
@@ -2294,15 +2835,15 @@
         render();
       }).catch(function () {});
     });
-    $("dirQuery").addEventListener("input", function () {
+    if ($("dirQuery")) $("dirQuery").addEventListener("input", function () {
       state.dirQuery = this.value;
       const pos = this.selectionStart;
       render();
       const el = $("dirQuery");
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
-    $("dirTeam").addEventListener("change", function () { state.dirTeam = this.value; render(); });
-    $("dirType").addEventListener("change", function () { state.dirType = this.value; render(); });
+    if ($("dirTeam")) $("dirTeam").addEventListener("change", function () { state.dirTeam = this.value; render(); });
+    if ($("dirType")) $("dirType").addEventListener("change", function () { state.dirType = this.value; render(); });
     $("view").querySelectorAll("[data-save-worker]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         const row = btn.closest("tr");
@@ -2356,7 +2897,9 @@
     document.body.addEventListener("click", function (ev) {
       const navBtn = ev.target.closest("[data-view]");
       if (navBtn && (navBtn.closest("#sideNav") || navBtn.closest("#bottomNav"))) {
-        state.view = navBtn.getAttribute("data-view");
+        const nextView = navBtn.getAttribute("data-view");
+        if (nextView === "setup" && state.view !== "setup") state.setupTab = "registry";
+        state.view = nextView;
         location.hash = state.view;
         $("sidebar").classList.remove("open");
         $("drawerBack").classList.remove("open");
@@ -2372,6 +2915,14 @@
       $("drawerBack").classList.remove("open");
     });
     $("settingsBtn").addEventListener("click", openSettings);
+    if ($("goOtSettingsBtn")) $("goOtSettingsBtn").addEventListener("click", function () {
+      closeSettings();
+      state.view = "setup";
+      state.setupTab = "ot";
+      location.hash = "setup";
+      render();
+      if ($("otSettingsCard")) $("otSettingsCard").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
     $("closeSettingsBtn").addEventListener("click", closeSettings);
     $("settingsModal").addEventListener("click", function (ev) { if (ev.target === $("settingsModal")) closeSettings(); });
     $("closeLightboxBtn").addEventListener("click", closeLightbox);
@@ -2427,6 +2978,7 @@
     window.addEventListener("hashchange", function () {
       const id = (location.hash || "#overview").slice(1);
       if (NAV.some(function (n) { return n.id === id; })) {
+        if (id === "setup" && state.view !== "setup") state.setupTab = "registry";
         state.view = id;
         render();
       }

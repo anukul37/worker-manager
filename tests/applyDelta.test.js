@@ -23,7 +23,19 @@ const context = {
     addDays: function (iso) { return iso; },
     defaultCategories: function () { return []; },
     defaultAccounts: function () { return []; },
-    createSeed: function () { return { workers: [{ id: "W-001" }] }; }
+    createSeed: function () { return { workers: [{ id: "W-001" }] }; },
+    normalizeOtSettings: function (raw) {
+      raw = raw || {};
+      return {
+        mode: raw.mode === "fixed" ? "fixed" : "multiplier",
+        multiplier: Number(raw.multiplier) > 0 ? Number(raw.multiplier) : 1.5,
+        workHoursPerDay: Number(raw.workHoursPerDay) > 0 ? Number(raw.workHoursPerDay) : 8,
+        fixedRate: raw.fixedRate == null || raw.fixedRate === "" ? 120 : Number(raw.fixedRate),
+        rounding: raw.rounding === "exact" ? "exact" : "round",
+        allowWorkerOverride: raw.allowWorkerOverride !== false,
+        autoSyncFinance: raw.autoSyncFinance !== false
+      };
+    }
   }
 };
 context.window = context;
@@ -55,6 +67,8 @@ function sample() {
     categories: [{ id: "CAT-1", name: "วัสดุ", type: "expense", active: true, isSystem: false }],
     accounts: [{ id: "ACC-01", name: "เงินสด", active: true }],
     dailyPlans: [{ id: "PL-001", date: "2026-12-25", taskTitle: "เทพื้น", status: "planned", plannedWorkers: 3 }],
+    bonuses: [{ id: "BN-OLD", workerId: "W-001", amount: 50, category: "other", date: "2026-12-25" }],
+    otSettings: { mode: "multiplier", multiplier: 1.5, workHoursPerDay: 8, rounding: "round" },
     confirmations: {},
     nextWorkerSeq: 2
   };
@@ -128,5 +142,28 @@ function errMessage() { return "simulated backend failure"; }
 API.saveLiveCache(sample());
 const cached = API.loadLiveCache();
 assert(cached && cached.workers[0].id === "W-001", "live cache should round-trip through localStorage");
+
+const bonusPatched = API.applyDelta(sample(), {
+  upsert: { bonuses: [{ id: "BN-NEW", workerId: "W-001", amount: 200, category: "travel", date: "2026-12-25" }] }
+});
+assert(bonusPatched.bonuses.some(function (b) { return b.id === "BN-NEW"; }), "bonus upsert should add a new bonus");
+assert(bonusPatched.bonuses[0].id === "BN-NEW", "new bonuses should keep prepend convention");
+
+const bonusRemoved = API.applyDelta(bonusPatched, { remove: { bonuses: ["BN-OLD"] } });
+assert(!bonusRemoved.bonuses.some(function (b) { return b.id === "BN-OLD"; }), "bonus remove should drop bonuses by id");
+assert(bonusRemoved.bonuses.some(function (b) { return b.id === "BN-NEW"; }), "bonus remove should keep untouched rows");
+
+const otPatched = API.applyDelta(sample(), {
+  otSettings: { mode: "fixed", fixedRate: 150, rounding: "exact", allowWorkerOverride: false }
+});
+assert(otPatched.otSettings.mode === "fixed", "otSettings patch should replace global OT settings");
+assert(otPatched.otSettings.fixedRate === 150, "otSettings patch should keep fixed rate");
+assert(otPatched.otSettings.allowWorkerOverride === false, "otSettings patch should keep override flag");
+
+const ratePatched = API.applyDelta(sample(), {
+  upsert: { workers: [{ id: "W-001", dailyRate: 640, otRule: "mult_2" }] }
+});
+assert(ratePatched.workers[0].dailyRate === 640, "worker batch rate patch should update dailyRate");
+assert(ratePatched.workers[0].otRule === "mult_2", "worker batch rate patch should update otRule");
 
 console.log("applyDelta tests passed:", passed);

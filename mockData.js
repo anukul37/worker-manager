@@ -55,10 +55,130 @@
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   }
 
-  function wageOf(rate, status, ot) {
+  const DEFAULT_OT_SETTINGS = {
+    mode: "multiplier",
+    multiplier: 1.5,
+    workHoursPerDay: 8,
+    fixedRate: 120,
+    rounding: "round",
+    allowWorkerOverride: true,
+    autoSyncFinance: true
+  };
+
+  const OT_RULE_OPTIONS = [
+    { id: "global", label: "ใช้เรทกลาง" },
+    { id: "mult_1", label: "ตัวคูณ 1.0x" },
+    { id: "mult_15", label: "ตัวคูณ 1.5x" },
+    { id: "mult_2", label: "ตัวคูณ 2.0x" },
+    { id: "fixed_100", label: "เหมา 100 บาท/ชม." },
+    { id: "fixed_150", label: "เหมา 150 บาท/ชม." }
+  ];
+
+  const BONUS_CATEGORIES = [
+    { id: "travel", label: "ค่าเดินทาง / น้ำมัน" },
+    { id: "diligence", label: "เบี้ยขยัน / ปิดงานไว" },
+    { id: "hazard", label: "ค่างานเสี่ยง / พิเศษ" },
+    { id: "meal", label: "ค่าอาหาร / ล่วงเวลา" },
+    { id: "other", label: "โบนัสอื่น" }
+  ];
+
+  function boolish(value, fallback) {
+    if (value === true || value === "true" || value === 1 || value === "1") return true;
+    if (value === false || value === "false" || value === 0 || value === "0") return false;
+    return fallback;
+  }
+
+  function normalizeOtSettings(raw) {
+    raw = raw && typeof raw === "object" ? raw : {};
+    const mode = raw.mode === "fixed" ? "fixed" : "multiplier";
+    const rounding = raw.rounding === "exact" ? "exact" : "round";
+    const hours = Number(raw.workHoursPerDay);
+    return {
+      mode: mode,
+      multiplier: Number(raw.multiplier) > 0 ? Number(raw.multiplier) : DEFAULT_OT_SETTINGS.multiplier,
+      workHoursPerDay: hours > 0 ? hours : DEFAULT_OT_SETTINGS.workHoursPerDay,
+      fixedRate: Number(raw.fixedRate) >= 0 && raw.fixedRate !== "" && raw.fixedRate != null
+        ? Number(raw.fixedRate)
+        : DEFAULT_OT_SETTINGS.fixedRate,
+      rounding: rounding,
+      allowWorkerOverride: boolish(raw.allowWorkerOverride, true),
+      autoSyncFinance: boolish(raw.autoSyncFinance, true)
+    };
+  }
+
+  function roundMoney(amount, rounding) {
+    const n = Number(amount) || 0;
+    if (rounding === "exact") return Math.round(n * 100) / 100;
+    return Math.round(n);
+  }
+
+  function resolveOtRule(worker, settings) {
+    settings = normalizeOtSettings(settings);
+    const requested = worker && worker.otRule ? String(worker.otRule) : "global";
+    const useOverride = settings.allowWorkerOverride && requested && requested !== "global";
+    if (useOverride && requested === "mult_1") {
+      return { id: requested, mode: "multiplier", multiplier: 1, workHoursPerDay: settings.workHoursPerDay, fixedRate: settings.fixedRate, rounding: settings.rounding, label: "ตัวคูณ 1.0x" };
+    }
+    if (useOverride && requested === "mult_15") {
+      return { id: requested, mode: "multiplier", multiplier: 1.5, workHoursPerDay: settings.workHoursPerDay, fixedRate: settings.fixedRate, rounding: settings.rounding, label: "ตัวคูณ 1.5x" };
+    }
+    if (useOverride && requested === "mult_2") {
+      return { id: requested, mode: "multiplier", multiplier: 2, workHoursPerDay: settings.workHoursPerDay, fixedRate: settings.fixedRate, rounding: settings.rounding, label: "ตัวคูณ 2.0x" };
+    }
+    if (useOverride && requested === "fixed_100") {
+      return { id: requested, mode: "fixed", multiplier: settings.multiplier, workHoursPerDay: settings.workHoursPerDay, fixedRate: 100, rounding: settings.rounding, label: "เหมา 100 บาท/ชม." };
+    }
+    if (useOverride && requested === "fixed_150") {
+      return { id: requested, mode: "fixed", multiplier: settings.multiplier, workHoursPerDay: settings.workHoursPerDay, fixedRate: 150, rounding: settings.rounding, label: "เหมา 150 บาท/ชม." };
+    }
+    return {
+      id: "global",
+      mode: settings.mode,
+      multiplier: settings.multiplier,
+      workHoursPerDay: settings.workHoursPerDay,
+      fixedRate: settings.fixedRate,
+      rounding: settings.rounding,
+      label: settings.mode === "fixed"
+        ? ("เรทกลาง · เหมา " + settings.fixedRate + " บาท/ชม.")
+        : ("เรทกลาง · ตัวคูณ " + settings.multiplier + "x")
+    };
+  }
+
+  function otHourlyRate(dailyRate, worker, settings) {
+    const rule = resolveOtRule(worker, settings);
+    if (rule.mode === "fixed") return Number(rule.fixedRate) || 0;
+    const hours = Number(rule.workHoursPerDay) || 8;
+    return (Number(dailyRate) || 0) / hours * (Number(rule.multiplier) || 0);
+  }
+
+  function wageBreakdown(rate, status, ot, worker, settings) {
+    settings = normalizeOtSettings(settings);
+    rate = Number(rate) || 0;
+    ot = Number(ot) || 0;
+    const rule = resolveOtRule(worker, settings);
     const base = status === "present" ? rate : status === "half" ? rate / 2 : 0;
-    const otPay = (Number(ot) || 0) * (rate / 8) * 1.5;
-    return Math.round(base + (status === "absent" ? 0 : otPay));
+    const hourly = otHourlyRate(rate, worker, settings);
+    const otPayRaw = status === "absent" ? 0 : ot * hourly;
+    const total = roundMoney(base + otPayRaw, settings.rounding);
+    const baseRounded = roundMoney(base, settings.rounding);
+    return {
+      base: baseRounded,
+      otHours: status === "absent" ? 0 : ot,
+      otPay: status === "absent" ? 0 : roundMoney(total - baseRounded, settings.rounding),
+      hourly: hourly,
+      total: total,
+      rule: rule,
+      ruleLabel: rule.label
+    };
+  }
+
+  function wageOf(rate, status, ot, worker, settings) {
+    return wageBreakdown(rate, status, ot, worker, settings).total;
+  }
+
+  function bonusCategoryLabel(id) {
+    const found = BONUS_CATEGORIES.find(function (c) { return c.id === id; });
+    return found ? found.label : (id || "โบนัสอื่น");
   }
 
   function createSeed() {
@@ -221,6 +341,7 @@
           teamId: team.id,
           dailyRate: row[2],
           phone: "08" + pad(10000000 + seq * 137, 8).slice(0, 8),
+          otRule: seq === 2 ? "mult_2" : "global",
           active: true
         });
         seq += 1;
@@ -238,6 +359,7 @@
           teamId: team.id,
           dailyRate: rate,
           phone: "",
+          otRule: "global",
           active: true
         });
         seq += 1;
@@ -259,7 +381,7 @@
           teamId: w.teamId,
           status: status,
           otHours: ot,
-          wage: wageOf(w.dailyRate, status, ot)
+          wage: wageOf(w.dailyRate, status, ot, w, DEFAULT_OT_SETTINGS)
         });
       });
     });
@@ -277,7 +399,7 @@
           teamId: w.teamId,
           status: status,
           otHours: 0,
-          wage: wageOf(w.dailyRate, status, 0)
+          wage: wageOf(w.dailyRate, status, 0, w, DEFAULT_OT_SETTINGS)
         });
       });
     }
@@ -482,7 +604,40 @@
       }
     ];
 
-    const finance = createFinanceSeed_(today, yesterday, sites, teams, workers, attendance, advances, milestones, variations, contracts);
+    const bonuses = [
+      {
+        id: "BN-001",
+        date: today,
+        workerId: woodWorker.id,
+        siteId: "S-01",
+        category: "travel",
+        amount: 200,
+        reason: "ค่าน้ำมันไปไซต์บางนา",
+        createdAt: today + "T08:40:00"
+      },
+      {
+        id: "BN-002",
+        date: yesterday,
+        workerId: helper.id,
+        siteId: "S-01",
+        category: "meal",
+        amount: 80,
+        reason: "ค่าอาหารทำงานเย็น",
+        createdAt: yesterday + "T18:10:00"
+      },
+      {
+        id: "BN-003",
+        date: today,
+        workerId: mepWorker.id,
+        siteId: "S-01",
+        category: "hazard",
+        amount: 150,
+        reason: "งานบนที่สูงระบบไฟ",
+        createdAt: today + "T11:05:00"
+      }
+    ];
+
+    const finance = createFinanceSeed_(today, yesterday, sites, teams, workers, attendance, advances, milestones, variations, contracts, bonuses);
     const dailyPlans = createDailyPlanSeed_(today);
 
     return {
@@ -496,6 +651,8 @@
       variations: variations,
       progressLogs: progressLogs,
       advances: advances,
+      bonuses: bonuses,
+      otSettings: normalizeOtSettings(DEFAULT_OT_SETTINGS),
       confirmations: confirmations,
       teamLogs: teamLogs,
       transactions: finance.transactions,
@@ -562,7 +719,8 @@
       ["CAT-EX-04", "จ่ายงวดทีมเหมา", "expense", true, 4],
       ["CAT-EX-05", "ค่าเครื่องจักร / ขนส่ง", "expense", false, 5],
       ["CAT-EX-06", "ค่าดำเนินการหน้างาน", "expense", false, 6],
-      ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, 7]
+      ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, 7],
+      ["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, 8]
     ];
     return rows.map(function (r) {
       return { id: r[0], name: r[1], type: r[2], isSystem: r[3], active: true, sortOrder: r[4], createdAt: now };
@@ -579,7 +737,7 @@
     ];
   }
 
-  function createFinanceSeed_(today, yesterday, sites, teams, workers, attendance, advances, milestones, variations, contracts) {
+  function createFinanceSeed_(today, yesterday, sites, teams, workers, attendance, advances, milestones, variations, contracts, bonuses) {
     const categories = defaultCategories();
     const accounts = defaultAccounts();
     const transactions = [];
@@ -685,6 +843,26 @@
       });
     });
 
+    (bonuses || []).forEach(function (bonus) {
+      const worker = workers.find(function (w) { return w.id === bonus.workerId; });
+      pushTx({
+        id: "TX-" + bonus.id,
+        date: bonus.date,
+        siteId: bonus.siteId || "",
+        type: "expense",
+        category: "เงินเพิ่มพิเศษ",
+        title: "เงินเพิ่ม " + (worker ? worker.name : bonus.workerId) + " · " + bonusCategoryLabel(bonus.category),
+        counterparty: worker ? worker.name : "",
+        amount: Number(bonus.amount) || 0,
+        status: "settled",
+        source: "auto_bonus",
+        refType: "bonus",
+        refId: bonus.id,
+        accountId: "ACC-02",
+        note: bonus.reason || ""
+      });
+    });
+
     variations.forEach(function (vo) {
       const contract = contracts.find(function (c) { return c.id === vo.contractId; });
       const isReduce = vo.type === "reduce";
@@ -712,6 +890,15 @@
     isoDate: isoDate,
     addDays: addDays,
     wageOf: wageOf,
+    wageBreakdown: wageBreakdown,
+    otHourlyRate: otHourlyRate,
+    resolveOtRule: resolveOtRule,
+    normalizeOtSettings: normalizeOtSettings,
+    defaultOtSettings: function () { return normalizeOtSettings(DEFAULT_OT_SETTINGS); },
+    otRuleOptions: OT_RULE_OPTIONS,
+    bonusCategories: BONUS_CATEGORIES,
+    bonusCategoryLabel: bonusCategoryLabel,
+    roundMoney: roundMoney,
     placeholderPhoto: placeholderPhoto,
     defaultCategories: defaultCategories,
     defaultAccounts: defaultAccounts

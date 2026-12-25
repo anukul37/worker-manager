@@ -13,11 +13,12 @@
   const DEFAULT_PHASES = ["งานดิน/ฐานราก", "โครงสร้าง ค.ส.ล.", "ก่ออิฐ/ฉาบปูน", "กระเบื้อง/สถาปัตย์", "ระบบไฟ/ประปา"];
   const COLLECTION_KEYS = [
     "sites", "teams", "workers", "attendance", "contracts", "milestones", "variations",
-    "progressLogs", "advances", "teamLogs", "transactions", "categories", "accounts", "dailyPlans"
+    "progressLogs", "advances", "bonuses", "teamLogs", "transactions", "categories", "accounts", "dailyPlans"
   ];
   const PREPEND_KEYS = {
     transactions: true,
     advances: true,
+    bonuses: true,
     progressLogs: true,
     teamLogs: true,
     dailyPlans: true,
@@ -141,6 +142,14 @@
     data.variations = data.variations || [];
     data.progressLogs = data.progressLogs || [];
     data.advances = data.advances || [];
+    data.bonuses = data.bonuses || [];
+    data.otSettings = global.MockData.normalizeOtSettings
+      ? global.MockData.normalizeOtSettings(data.otSettings)
+      : (data.otSettings || {});
+    data.workers = (data.workers || []).map(function (w) {
+      if (!w.otRule) w.otRule = "global";
+      return w;
+    });
     data.teamLogs = data.teamLogs || [];
     data.confirmations = data.confirmations || {};
     data.transactions = data.transactions || [];
@@ -157,12 +166,14 @@
         const parsed = JSON.parse(raw);
         if (parsed && parsed.workers && parsed.workers.length) {
           const shaped = ensureShape(parsed);
-          if (!parsed.transactions || !parsed.categories || !parsed.accounts || !parsed.dailyPlans) {
+          if (!parsed.transactions || !parsed.categories || !parsed.accounts || !parsed.dailyPlans || !parsed.bonuses || !parsed.otSettings) {
             const seed = global.MockData.createSeed();
             if (!parsed.transactions) shaped.transactions = seed.transactions || [];
             if (!parsed.categories) shaped.categories = seed.categories || [];
             if (!parsed.accounts) shaped.accounts = seed.accounts || [];
             if (!parsed.dailyPlans) shaped.dailyPlans = seed.dailyPlans || [];
+            if (!parsed.bonuses) shaped.bonuses = seed.bonuses || [];
+            if (!parsed.otSettings) shaped.otSettings = seed.otSettings || global.MockData.defaultOtSettings();
             saveDemo(shaped);
           }
           return shaped;
@@ -199,8 +210,30 @@
     return global.MockData.isoDate(new Date());
   }
 
-  function wageOf(rate, status, ot) {
-    return global.MockData.wageOf(rate, status, ot);
+  function otSettingsOf(data) {
+    return global.MockData.normalizeOtSettings
+      ? global.MockData.normalizeOtSettings(data && data.otSettings)
+      : ((data && data.otSettings) || {});
+  }
+
+  function wageOf(rate, status, ot, worker, settings) {
+    return global.MockData.wageOf(rate, status, ot, worker, settings);
+  }
+
+  function wageBreakdown(rate, status, ot, worker, settings) {
+    if (global.MockData.wageBreakdown) return global.MockData.wageBreakdown(rate, status, ot, worker, settings);
+    return { base: 0, otHours: Number(ot) || 0, otPay: 0, hourly: 0, total: wageOf(rate, status, ot, worker, settings), ruleLabel: "" };
+  }
+
+  function recomputeAttendanceWages(data, workerIds) {
+    const settings = otSettingsOf(data);
+    const wanted = workerIds && workerIds.length ? workerIds.reduce(function (map, id) { map[String(id)] = true; return map; }, {}) : null;
+    (data.attendance || []).forEach(function (a) {
+      if (wanted && !wanted[String(a.workerId)]) return;
+      const worker = workerById(data, a.workerId);
+      const rate = worker ? Number(worker.dailyRate) || 0 : 0;
+      a.wage = wageOf(rate, a.status, a.otHours, worker, settings);
+    });
   }
 
   function workerSeq(value) {
@@ -298,6 +331,8 @@
   }
 
   function syncAutoTransactionsLocal(data) {
+    const settings = otSettingsOf(data);
+    if (settings.autoSyncFinance === false) return { synced: false, skipped: true };
     const wageMap = {};
     (data.attendance || []).forEach(function (a) {
       const key = a.date + ":" + a.teamId;
@@ -394,6 +429,32 @@
         note: vo.note || ""
       });
     });
+
+    const keepBonus = {};
+    (data.bonuses || []).forEach(function (bonus) {
+      keepBonus[bonus.id] = true;
+      const worker = workerById(data, bonus.workerId);
+      const team = worker ? teamById(data, worker.teamId) : null;
+      const catLabel = global.MockData.bonusCategoryLabel ? global.MockData.bonusCategoryLabel(bonus.category) : bonus.category;
+      upsertAutoTx(data, {
+        date: bonus.date || todayIso(),
+        siteId: bonus.siteId || (team ? team.siteId : ""),
+        type: "expense",
+        category: "เงินเพิ่มพิเศษ",
+        title: "เงินเพิ่ม " + (worker ? worker.name : bonus.workerId) + " · " + catLabel,
+        counterparty: worker ? worker.name : "",
+        amount: Number(bonus.amount) || 0,
+        status: "settled",
+        source: "auto_bonus",
+        refType: "bonus",
+        refId: bonus.id,
+        accountId: "ACC-02",
+        note: bonus.reason || ""
+      });
+    });
+    (data.transactions || []).slice().forEach(function (t) {
+      if (t.refType === "bonus" && !keepBonus[t.refId]) upsertAutoTx(data, { refType: "bonus", refId: t.refId, remove: true });
+    });
     return { synced: true };
   }
 
@@ -467,6 +528,7 @@
         teamId: payload.teamId,
         dailyRate: Number(payload.dailyRate) || 0,
         phone: payload.phone || "",
+        otRule: payload.otRule || "global",
         active: true
       };
       data.workers.push(worker);
@@ -487,6 +549,7 @@
           teamId: payload.teamId,
           dailyRate: Number(row.dailyRate) || 0,
           phone: row.phone || "",
+          otRule: row.otRule || "global",
           active: true
         };
         data.workers.push(worker);
@@ -501,10 +564,12 @@
       const worker = workerById(data, payload.id, payload.name);
       if (!worker) throw new Error("ไม่พบคนงาน");
       if (payload.dailyRate != null) worker.dailyRate = Number(payload.dailyRate) || 0;
+      if (payload.otRule != null) worker.otRule = payload.otRule || "global";
       if (payload.teamId != null) worker.teamId = payload.teamId;
       if (payload.role) worker.role = payload.role;
       if (payload.phone != null) worker.phone = payload.phone;
       if (payload.name && worker.name !== payload.name && payload.rename) worker.name = payload.name;
+      if (payload.dailyRate != null || payload.otRule != null) recomputeAttendanceWages(data, [worker.id]);
       data.teams.forEach(function (team) {
         team.headcount = data.workers.filter(function (w) { return w.teamId === team.id && w.active !== false; }).length;
       });
@@ -528,7 +593,7 @@
           teamId: rec.teamId || (worker && worker.teamId) || "",
           status: status,
           otHours: ot,
-          wage: wageOf(rate, status, ot)
+          wage: wageOf(rate, status, ot, worker, otSettingsOf(data))
         };
         if (existing) Object.assign(existing, row);
         else data.attendance.push(row);
@@ -854,6 +919,65 @@
       return { id: payload.id };
     }
 
+    if (action === "saveOtSettings") {
+      data.otSettings = global.MockData.normalizeOtSettings(payload.otSettings || payload);
+      recomputeAttendanceWages(data);
+      syncAutoTransactionsLocal(data);
+      return { otSettings: data.otSettings };
+    }
+
+    if (action === "saveWorkerRatesBatch") {
+      const updated = [];
+      (payload.workers || payload.rates || []).forEach(function (row) {
+        if (!row || !row.id) return;
+        const worker = workerById(data, row.id, row.name);
+        if (!worker) throw new Error("ไม่พบคนงาน " + row.id);
+        if (row.dailyRate != null) worker.dailyRate = Number(row.dailyRate) || 0;
+        if (row.otRule != null) worker.otRule = row.otRule || "global";
+        updated.push(worker);
+      });
+      recomputeAttendanceWages(data, updated.map(function (w) { return w.id; }));
+      syncAutoTransactionsLocal(data);
+      return { workers: updated, count: updated.length };
+    }
+
+    if (action === "saveBonusesBatch") {
+      const date = payload.date || todayIso();
+      const category = payload.category || "other";
+      const reason = String(payload.reason || "").trim();
+      const created = [];
+      (payload.items || payload.bonuses || []).forEach(function (item) {
+        const amount = Number(item && item.amount) || 0;
+        if (!(amount > 0) || !item.workerId) return;
+        const worker = workerById(data, item.workerId);
+        if (!worker) throw new Error("ไม่พบคนงาน " + item.workerId);
+        const team = teamById(data, worker.teamId);
+        const bonus = {
+          id: uid("BN"),
+          date: date,
+          workerId: worker.id,
+          siteId: item.siteId || (team ? team.siteId : ""),
+          category: item.category || category,
+          amount: amount,
+          reason: item.reason != null ? String(item.reason) : reason,
+          createdAt: now
+        };
+        data.bonuses.unshift(bonus);
+        created.push(bonus);
+      });
+      if (!created.length) throw new Error("ยังไม่มียอดเงินเพิ่มที่มากกว่า 0");
+      syncAutoTransactionsLocal(data);
+      return { bonuses: created, count: created.length };
+    }
+
+    if (action === "deleteBonus") {
+      const bonus = (data.bonuses || []).find(function (b) { return b.id === payload.id; });
+      if (!bonus) throw new Error("ไม่พบรายการเงินเพิ่ม");
+      data.bonuses = data.bonuses.filter(function (b) { return b.id !== payload.id; });
+      syncAutoTransactionsLocal(data);
+      return { id: payload.id };
+    }
+
     if (action === "copyDailyPlans") {
       const targetDate = payload.targetDate || todayIso();
       data.dailyPlans = data.dailyPlans || [];
@@ -949,6 +1073,21 @@
     data.variations = data.variations || [];
     data.progressLogs = data.progressLogs || [];
     data.advances = data.advances || [];
+    data.bonuses = (data.bonuses || []).map(function (b) {
+      b.date = String(b.date || "").slice(0, 10);
+      b.amount = Number(b.amount) || 0;
+      b.category = b.category || "other";
+      b.reason = b.reason || "";
+      return b;
+    });
+    data.otSettings = global.MockData.normalizeOtSettings
+      ? global.MockData.normalizeOtSettings(data.otSettings)
+      : (data.otSettings || {});
+    data.workers = (data.workers || []).map(function (w) {
+      if (!w.otRule) w.otRule = "global";
+      w.dailyRate = Number(w.dailyRate) || 0;
+      return w;
+    });
     data.teamLogs = data.teamLogs || [];
     data.confirmations = data.confirmations || {};
     data.dailyPlans = (data.dailyPlans || []).map(function (p) {
@@ -994,6 +1133,11 @@
     });
     if (patch.nextWorkerSeq != null) data.nextWorkerSeq = Number(patch.nextWorkerSeq) || data.nextWorkerSeq;
     if (patch.confirmations && typeof patch.confirmations === "object") data.confirmations = patch.confirmations;
+    if (patch.otSettings) {
+      data.otSettings = global.MockData.normalizeOtSettings
+        ? global.MockData.normalizeOtSettings(patch.otSettings)
+        : patch.otSettings;
+    }
     data.sites = (data.sites || []).map(normalizeSite);
     return normalizeLive(data);
   }
@@ -1043,6 +1187,7 @@
     mergeWriteResponse: mergeWriteResponse,
     normalizeLive: normalizeLive,
     wageOf: wageOf,
+    wageBreakdown: wageBreakdown,
     todayIso: todayIso,
     defaultPhases: defaultPhases
   };

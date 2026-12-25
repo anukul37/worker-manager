@@ -30,7 +30,7 @@ var DEFAULT_PHASE_NAMES = ["งานดิน/ฐานราก", "โคร�
 var SHEETS = {
   Sites: ["id", "name", "location", "type", "foreman", "budget", "headcount", "dueDate", "progress", "phasesJson", "createdAt"],
   Teams: ["id", "name", "siteId", "workType", "foreman", "headcount"],
-  Workers: ["id", "code", "name", "role", "teamId", "dailyRate", "phone", "active"],
+  Workers: ["id", "code", "name", "role", "teamId", "dailyRate", "phone", "active", "otRule"],
   Attendance: ["id", "date", "workerId", "teamId", "status", "otHours", "wage", "updatedAt"],
   Contracts: ["id", "siteId", "title", "teamId", "totalValue", "retentionPct", "paidAmount", "dueDate", "progress", "status"],
   Milestones: ["id", "contractId", "name", "amount", "dueDate", "status", "paidAt"],
@@ -42,7 +42,18 @@ var SHEETS = {
   Categories: ["id", "name", "type", "isSystem", "active", "sortOrder", "createdAt"],
   Accounts: ["id", "name", "type", "openingBalance", "active", "createdAt"],
   DailyPlans: ["id", "date", "siteId", "teamId", "phase", "shift", "taskTitle", "targetNote", "plannedWorkers", "materials", "status", "blockerNote", "createdAt", "updatedAt"],
+  Bonuses: ["id", "date", "workerId", "siteId", "category", "amount", "reason", "createdAt"],
   Meta: ["key", "value"]
+};
+
+var DEFAULT_OT_SETTINGS = {
+  mode: "multiplier",
+  multiplier: 1.5,
+  workHoursPerDay: 8,
+  fixedRate: 120,
+  rounding: "round",
+  allowWorkerOverride: true,
+  autoSyncFinance: true
 };
 
 var COLLECTION_SHEETS = {
@@ -55,6 +66,7 @@ var COLLECTION_SHEETS = {
   variations: "Variations",
   progressLogs: "ProgressLogs",
   advances: "Advances",
+  bonuses: "Bonuses",
   teamLogs: "TeamLogs",
   transactions: "Transactions",
   categories: "Categories",
@@ -73,8 +85,10 @@ function beginRequest_() {
     dirty: { upsert: {}, remove: {}, all: {}, replace: {} },
     includeNextWorkerSeq: false,
     includeConfirmations: false,
+    includeOtSettings: false,
     txState: null,
-    financeMaps: null
+    financeMaps: null,
+    otSettings: null
   };
 }
 
@@ -140,6 +154,7 @@ function setupDatabase() {
     ss.deleteSheet(leftover);
   }
   seedFinanceDefaults_();
+  ensurePayrollSchema_();
   var folders = ensurePhotoFolders_();
   PropertiesService.getScriptProperties().setProperty("PHOTO_FOLDER_ID", folders.root.getId());
   setMeta_("setupAt", new Date().toISOString());
@@ -162,8 +177,11 @@ function seedFinanceDefaults_() {
       ["CAT-EX-04", "จ่ายงวดทีมเหมา", "expense", true, true, 4, now],
       ["CAT-EX-05", "ค่าเครื่องจักร / ขนส่ง", "expense", false, true, 5, now],
       ["CAT-EX-06", "ค่าดำเนินการหน้างาน", "expense", false, true, 6, now],
-      ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, true, 7, now]
+      ["CAT-EX-07", "ค่าใช้จ่ายอื่น", "expense", false, true, 7, now],
+      ["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, true, 8, now]
     ]);
+  } else {
+    ensureBonusCategory_();
   }
   if (!readSheetSafe_("Accounts").length) {
     appendRows_("Accounts", [
@@ -206,7 +224,7 @@ function seedSampleData() {
       ["T-06", "ทีมระบบไฟ/ประปา", "S-01", "construction", "ธนา พูนผล", 6]
     ]);
     var people = [
-      ["W-001", "W-001", "สมชาย ใจดี", "โฟร์แมนช่างไม้", "T-01", 750, "0810000001", true],
+      ["W-001", "W-001", "สมชาย ใจดี", "โฟร์แมนช่างไม้", "T-01", 750, "0810000001", true, "global"],
       ["W-002", "W-002", "วิชัย รักงาน", "ช่างไม้", "T-01", 620, "0810000002", true],
       ["W-003", "W-003", "ประเสริฐ มั่นคง", "ช่างไม้", "T-01", 600, "", true],
       ["W-004", "W-004", "สุดา แสงทอง", "ผู้ช่วยช่าง", "T-01", 420, "", true],
@@ -240,13 +258,17 @@ function seedSampleData() {
       ["W-032", "W-032", "กาญจนา ทองดี", "ช่างแอร์", "T-06", 600, "", true],
       ["W-033", "W-033", "สมศักดิ์ พูนผล", "ช่างไฟ", "T-06", 640, "", true]
     ];
+    people = people.map(function (row) {
+      while (row.length < 9) row.push("global");
+      return row;
+    });
     appendRows_("Workers", people);
     var att = [];
     people.forEach(function (p, idx) {
       [yesterday, today].forEach(function (date, di) {
         var status = (idx + di) % 11 === 0 ? "absent" : (idx + di) % 7 === 0 ? "half" : "present";
         var ot = status === "absent" ? 0 : (idx % 5 === 0 ? 1 : 0);
-        att.push(["A-" + date + "-" + p[0], date, p[0], p[4], status, ot, wageOf_(p[5], status, ot), new Date().toISOString()]);
+        att.push(["A-" + date + "-" + p[0], date, p[0], p[4], status, ot, wageOf_(p[5], status, ot, { otRule: p[8] || "global" }), new Date().toISOString()]);
       });
     });
     appendRows_("Attendance", att);
@@ -386,6 +408,7 @@ function handleRequest_(req) {
       return json_({ ok: true, mode: "live", message: "เชื่อมต่อ Google Sheets สำเร็จ", time: new Date().toISOString() });
     }
     beginRequest_();
+    ensurePayrollSchema_();
     if (action === "getAllData") {
       var all = getAllData_();
       endRequest_();
@@ -445,6 +468,10 @@ function dispatchWrite_(action, req) {
   if (action === "updateDailyPlanStatus") return updateDailyPlanStatus_(req);
   if (action === "deleteDailyPlan") return deleteDailyPlan_(req);
   if (action === "copyDailyPlans") return copyDailyPlans_(req);
+  if (action === "saveOtSettings") return saveOtSettings_(req);
+  if (action === "saveWorkerRatesBatch") return saveWorkerRatesBatch_(req);
+  if (action === "saveBonusesBatch") return saveBonusesBatch_(req);
+  if (action === "deleteBonus") return deleteBonus_(req);
   throw new Error("ไม่รู้จักคำสั่ง " + action);
 }
 
@@ -474,7 +501,21 @@ function mapWorker_(r) {
   r = cloneRow_(r);
   r.dailyRate = num_(r.dailyRate);
   r.active = String(r.active) !== "false";
+  r.otRule = r.otRule ? String(r.otRule) : "global";
   return r;
+}
+
+function mapBonus_(r) {
+  return {
+    id: r.id,
+    date: dateOnly_(r.date),
+    workerId: r.workerId,
+    siteId: r.siteId || "",
+    category: r.category || "other",
+    amount: num_(r.amount),
+    reason: r.reason || "",
+    createdAt: r.createdAt || ""
+  };
 }
 
 function mapAttendance_(r) {
@@ -563,7 +604,7 @@ function mapAccount_(r) {
 function mappedCollection_(collection) {
   var sheetName = COLLECTION_SHEETS[collection];
   if (!sheetName) return [];
-  var rows = collection === "transactions" || collection === "categories" || collection === "accounts" || collection === "dailyPlans"
+  var rows = collection === "transactions" || collection === "categories" || collection === "accounts" || collection === "dailyPlans" || collection === "bonuses"
     ? readSheetSafe_(sheetName)
     : readSheet_(sheetName);
   if (collection === "sites") return rows.map(mapSite_);
@@ -580,6 +621,7 @@ function mappedCollection_(collection) {
   if (collection === "categories") return rows.map(mapCategory_);
   if (collection === "accounts") return rows.map(mapAccount_);
   if (collection === "dailyPlans") return rows.map(mapDailyPlan_);
+  if (collection === "bonuses") return rows.map(mapBonus_);
   return rows;
 }
 
@@ -600,6 +642,8 @@ function getAllData_() {
     categories: mappedCollection_("categories"),
     accounts: mappedCollection_("accounts"),
     dailyPlans: mappedCollection_("dailyPlans"),
+    bonuses: mappedCollection_("bonuses"),
+    otSettings: getOtSettings_(),
     confirmations: parseJson_(getMeta_("confirmations"), {}),
     nextWorkerSeq: num_(getMeta_("nextWorkerSeq") || 1)
   };
@@ -640,6 +684,7 @@ function buildPatch_(action, result) {
   }
   if (_ctx && _ctx.includeNextWorkerSeq) patch.nextWorkerSeq = num_(getMeta_("nextWorkerSeq") || 1);
   if (_ctx && _ctx.includeConfirmations) patch.confirmations = parseJson_(getMeta_("confirmations"), {});
+  if (_ctx && _ctx.includeOtSettings) patch.otSettings = getOtSettings_();
   if (result && result.plan && result.plan.id) {
     patch.upsert.dailyPlans = patch.upsert.dailyPlans || [];
     var hasPlan = patch.upsert.dailyPlans.some(function (p) { return String(p.id) === String(result.plan.id); });
@@ -690,7 +735,7 @@ function addContract_(req) {
 
 function addWorker_(req) {
   var code = nextWorkerCode_();
-  appendRows_("Workers", [[code, code, req.name, req.role || "กรรมกร", req.teamId || "", num_(req.dailyRate), req.phone || "", true]]);
+  appendRows_("Workers", [[code, code, req.name, req.role || "กรรมกร", req.teamId || "", num_(req.dailyRate), req.phone || "", true, req.otRule || "global"]]);
   recountTeam_(req.teamId);
   touch_("workers", code);
   if (req.teamId) touch_("teams", req.teamId);
@@ -705,7 +750,7 @@ function bulkAddWorkers_(req) {
     if (!w || !w.name) return;
     var code = nextWorkerCode_(true);
     codes.push(code);
-    rows.push([code, code, w.name, w.role || "กรรมกร", req.teamId || "", num_(w.dailyRate), w.phone || "", true]);
+    rows.push([code, code, w.name, w.role || "กรรมกร", req.teamId || "", num_(w.dailyRate), w.phone || "", true, w.otRule || "global"]);
   });
   if (rows.length) appendRows_("Workers", rows);
   if (codes.length) setMeta_("nextWorkerSeq", String(workerSeq_(codes[codes.length - 1]) + 1));
@@ -738,7 +783,9 @@ function updateWorker_(req) {
   if (req.teamId != null) rowValues[4] = req.teamId;
   if (req.dailyRate != null) rowValues[5] = num_(req.dailyRate);
   if (req.phone != null) rowValues[6] = req.phone;
+  if (req.otRule != null) rowValues[8] = req.otRule || "global";
   writeRow_("Workers", rowIndex + 1, rowValues);
+  if (req.dailyRate != null || req.otRule != null) recomputeAttendanceWages_([String(values[rowIndex][0] || req.id)]);
   recountTeam_(oldTeam);
   if (req.teamId) recountTeam_(req.teamId);
   touch_("workers", values[rowIndex][0] || req.id);
@@ -756,14 +803,15 @@ function saveAttendanceBatch_(req) {
     index[dateOnly_(values[i][1]) + "|" + values[i][2]] = i + 1;
   }
   var workers = {};
-  readSheet_("Workers").forEach(function (w) { workers[w.id] = w; });
+  readSheet_("Workers").forEach(function (w) { workers[w.id] = mapWorker_(w); });
+  var settings = getOtSettings_();
   var inserts = [];
   var savedIds = [];
   (req.records || []).forEach(function (rec) {
     var worker = workers[rec.workerId] || {};
     var status = rec.status || "present";
     var ot = status === "absent" ? 0 : num_(rec.otHours);
-    var wage = wageOf_(worker.dailyRate, status, ot);
+    var wage = wageOf_(worker.dailyRate, status, ot, worker, settings);
     var key = date + "|" + rec.workerId;
     var existingId = valuesRowId_(index[key], values);
     var rowId = existingId || uid_("A");
@@ -780,7 +828,7 @@ function saveAttendanceBatch_(req) {
     if (_ctx) _ctx.includeConfirmations = true;
   }
   savedIds.forEach(function (id) { touch_("attendance", id); });
-  syncWageTransactionsForDate_(date);
+  if (getOtSettings_().autoSyncFinance) syncWageTransactionsForDate_(date);
   return { saved: (req.records || []).length };
 }
 
@@ -1220,6 +1268,215 @@ function deleteDailyPlan_(req) {
   return { id: req.id };
 }
 
+function ensurePayrollSchema_() {
+  var ss = ss_();
+  var workers = (_ctx && _ctx.sheets.Workers) || ss.getSheetByName("Workers");
+  if (workers) {
+    if (_ctx) _ctx.sheets.Workers = workers;
+    ensureHeader_(workers, SHEETS.Workers);
+    invalidateSheet_("Workers");
+  }
+  var bonuses = (_ctx && _ctx.sheets.Bonuses) || ss.getSheetByName("Bonuses") || ss.insertSheet("Bonuses");
+  if (_ctx) _ctx.sheets.Bonuses = bonuses;
+  ensureHeader_(bonuses, SHEETS.Bonuses);
+  if (!getMeta_("otSettings")) {
+    setMeta_("otSettings", JSON.stringify(DEFAULT_OT_SETTINGS));
+  }
+  ensureBonusCategory_();
+}
+
+function ensureBonusCategory_() {
+  if (!sheetExists_("Categories")) return;
+  var rows = readSheetSafe_("Categories");
+  var exists = rows.some(function (c) { return String(c.name) === "เงินเพิ่มพิเศษ" && String(c.type) === "expense"; });
+  if (exists) return;
+  appendRows_("Categories", [["CAT-EX-08", "เงินเพิ่มพิเศษ", "expense", true, true, 8, new Date().toISOString()]]);
+  touch_("categories", "CAT-EX-08");
+}
+
+function bonusCategoryLabel_(id) {
+  return ({
+    travel: "ค่าเดินทาง / น้ำมัน",
+    diligence: "เบี้ยขยัน / ปิดงานไว",
+    hazard: "ค่างานเสี่ยง / พิเศษ",
+    meal: "ค่าอาหาร / ล่วงเวลา",
+    other: "โบนัสอื่น"
+  })[id] || id || "โบนัสอื่น";
+}
+
+function upsertBonusTransaction_(bonusId) {
+  if (!sheetExists_("Transactions")) return;
+  if (!getOtSettings_().autoSyncFinance) return;
+  var bonus = null;
+  readSheetSafe_("Bonuses").forEach(function (row) {
+    if (String(row.id) === String(bonusId)) bonus = row;
+  });
+  if (!bonus) {
+    upsertAutoTransaction_({ refType: "bonus", refId: bonusId, remove: true });
+    return;
+  }
+  var maps = loadFinanceMaps_();
+  var worker = maps.workers[String(bonus.workerId)] || null;
+  upsertAutoTransaction_({
+    date: dateOnly_(bonus.date) || today_(),
+    siteId: bonus.siteId || "",
+    type: "expense",
+    category: "เงินเพิ่มพิเศษ",
+    title: "เงินเพิ่ม " + (worker ? worker.name : bonus.workerId) + " · " + bonusCategoryLabel_(bonus.category),
+    counterparty: worker ? worker.name : "",
+    amount: num_(bonus.amount),
+    status: "settled",
+    source: "auto_bonus",
+    refType: "bonus",
+    refId: bonus.id,
+    accountId: "ACC-02",
+    note: bonus.reason || ""
+  });
+}
+
+function recomputeAttendanceWages_(workerIds) {
+  var wanted = null;
+  if (workerIds && workerIds.length) {
+    wanted = {};
+    workerIds.forEach(function (id) { wanted[String(id)] = true; });
+  }
+  var settings = getOtSettings_();
+  var workers = {};
+  readSheet_("Workers").forEach(function (w) { workers[String(w.id)] = mapWorker_(w); });
+  var values = sheetValues_("Attendance");
+  if (!values || values.length < 2) return;
+  var dates = {};
+  var changed = false;
+  var next = values.map(function (row, idx) {
+    if (idx === 0) return row;
+    var copy = row.slice();
+    while (copy.length < SHEETS.Attendance.length) copy.push("");
+    var workerId = String(copy[2] || "");
+    if (wanted && !wanted[workerId]) return copy;
+    var worker = workers[workerId] || {};
+    var wage = wageOf_(worker.dailyRate, copy[4], copy[5], worker, settings);
+    if (num_(copy[6]) !== wage) {
+      copy[6] = wage;
+      copy[7] = new Date().toISOString();
+      changed = true;
+      dates[dateOnly_(copy[1])] = true;
+      touch_("attendance", copy[0]);
+    }
+    return copy;
+  });
+  if (changed) {
+    sheet_("Attendance").getRange(1, 1, next.length, SHEETS.Attendance.length).setValues(next);
+    invalidateSheet_("Attendance");
+    if (_ctx) _ctx.financeMaps = null;
+  }
+  if (settings.autoSyncFinance) {
+    Object.keys(dates).forEach(function (date) { syncWageTransactionsForDate_(date); });
+  }
+}
+
+function saveOtSettings_(req) {
+  var incoming = req.otSettings || req;
+  var settings = normalizeOtSettings_(incoming);
+  setMeta_("otSettings", JSON.stringify(settings));
+  if (_ctx) {
+    _ctx.otSettings = settings;
+    _ctx.includeOtSettings = true;
+  }
+  recomputeAttendanceWages_();
+  if (settings.autoSyncFinance) syncAutoTransactions_();
+  return { otSettings: settings };
+}
+
+function saveWorkerRatesBatch_(req) {
+  ensurePayrollSchema_();
+  var rows = req.workers || req.rates || [];
+  if (!rows.length) throw new Error("ยังไม่มีรายการค่าแรงที่ต้องบันทึก");
+  var values = sheetValues_("Workers");
+  var index = {};
+  var i;
+  for (i = 1; i < values.length; i++) {
+    index[String(values[i][0])] = i;
+    if (values[i][1]) index[String(values[i][1])] = i;
+  }
+  var updatedIds = [];
+  var next = values.map(function (row) { return row.slice(); });
+  rows.forEach(function (item) {
+    if (!item || !item.id) return;
+    var rowIndex = index[String(item.id)];
+    if (rowIndex == null) throw new Error("ไม่พบคนงาน " + item.id);
+    while (next[rowIndex].length < SHEETS.Workers.length) next[rowIndex].push("");
+    if (item.dailyRate != null) next[rowIndex][5] = num_(item.dailyRate);
+    if (item.otRule != null) next[rowIndex][8] = item.otRule || "global";
+    updatedIds.push(String(next[rowIndex][0]));
+    touch_("workers", next[rowIndex][0]);
+  });
+  if (!updatedIds.length) throw new Error("ยังไม่มีรายการค่าแรงที่ต้องบันทึก");
+  sheet_("Workers").getRange(1, 1, next.length, SHEETS.Workers.length).setValues(next.map(function (row) {
+    var copy = row.slice();
+    while (copy.length < SHEETS.Workers.length) copy.push("");
+    return copy.slice(0, SHEETS.Workers.length);
+  }));
+  invalidateSheet_("Workers");
+  recomputeAttendanceWages_(updatedIds);
+  return { count: updatedIds.length, workerIds: updatedIds };
+}
+
+function saveBonusesBatch_(req) {
+  ensurePayrollSchema_();
+  var date = dateOnly_(req.date || today_());
+  var category = req.category || "other";
+  var reason = String(req.reason || "").trim();
+  var items = req.items || req.bonuses || [];
+  var workers = {};
+  readSheet_("Workers").forEach(function (w) { workers[String(w.id)] = mapWorker_(w); });
+  var teams = {};
+  readSheet_("Teams").forEach(function (t) { teams[String(t.id)] = t; });
+  var inserts = [];
+  var createdIds = [];
+  var now = new Date().toISOString();
+  items.forEach(function (item) {
+    var amount = num_(item && item.amount);
+    if (!(amount > 0) || !item.workerId) return;
+    var worker = workers[String(item.workerId)];
+    if (!worker) throw new Error("ไม่พบคนงาน " + item.workerId);
+    var team = teams[String(worker.teamId)] || {};
+    var id = uid_("BN");
+    inserts.push([
+      id,
+      date,
+      worker.id,
+      item.siteId || team.siteId || "",
+      item.category || category,
+      amount,
+      item.reason != null ? String(item.reason) : reason,
+      now
+    ]);
+    createdIds.push(id);
+  });
+  if (!inserts.length) throw new Error("ยังไม่มียอดเงินเพิ่มที่มากกว่า 0");
+  appendRows_("Bonuses", inserts);
+  createdIds.forEach(function (id) {
+    touch_("bonuses", id);
+    upsertBonusTransaction_(id);
+  });
+  return { count: createdIds.length, ids: createdIds };
+}
+
+function deleteBonus_(req) {
+  ensurePayrollSchema_();
+  var values = sheetValues_("Bonuses");
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === String(req.id)) {
+      sheet_("Bonuses").deleteRow(i + 1);
+      invalidateSheet_("Bonuses");
+      touchRemove_("bonuses", req.id);
+      upsertBonusTransaction_(req.id);
+      return { id: req.id };
+    }
+  }
+  throw new Error("ไม่พบรายการเงินเพิ่ม");
+}
+
 function copyDailyPlans_(req) {
   ensureDailyPlanSheet_();
   var targetDate = dateOnly_(req.targetDate || today_());
@@ -1307,6 +1564,7 @@ function loadFinanceMaps_() {
 function syncAutoTransactions_() {
   ensureFinanceSheets_();
   seedFinanceDefaults_();
+  if (!getOtSettings_().autoSyncFinance) return { ok: true, skipped: true };
   loadFinanceMaps_();
   var dates = {};
   readSheet_("Attendance").forEach(function (a) { dates[dateOnly_(a.date)] = true; });
@@ -1314,6 +1572,7 @@ function syncAutoTransactions_() {
   readSheet_("Advances").forEach(function (adv) { upsertAdvanceTransaction_(adv.id); });
   readSheet_("Milestones").forEach(function (ms) { upsertMilestoneTransaction_(ms.id); });
   readSheet_("Variations").forEach(function (vo) { upsertVariationTransaction_(vo.id); });
+  readSheetSafe_("Bonuses").forEach(function (bonus) { upsertBonusTransaction_(bonus.id); });
   flushTransactions_();
   touchReplace_("transactions");
   return { ok: true };
@@ -1321,6 +1580,7 @@ function syncAutoTransactions_() {
 
 function syncWageTransactionsForDate_(date) {
   if (!sheetExists_("Transactions")) return;
+  if (!getOtSettings_().autoSyncFinance) return;
   var maps = loadFinanceMaps_();
   var totals = {};
   (maps.attendance || readSheet_("Attendance")).forEach(function (a) {
@@ -1681,9 +1941,18 @@ function ensureHeader_(sheet, headers) {
     } else if (String(current[0] || "") !== headers[0]) {
       sheet.insertRowBefore(1);
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    } else {
+      var existing = sheet.getRange(1, 1, 1, sheet.getLastColumn() || 1).getValues()[0].map(function (h) { return String(h || ""); });
+      headers.forEach(function (header) {
+        if (existing.indexOf(header) < 0) {
+          var nextCol = (sheet.getLastColumn() || existing.length) + 1;
+          sheet.getRange(1, nextCol).setValue(header);
+          existing.push(header);
+        }
+      });
     }
   }
-  sheet.getRange(1, 1, 1, headers.length)
+  sheet.getRange(1, 1, 1, Math.max(headers.length, sheet.getLastColumn() || headers.length))
     .setFontWeight("bold")
     .setBackground("#0F172A")
     .setFontColor("#FFFFFF")
@@ -1935,11 +2204,101 @@ function defaultPhases_(base) {
   ];
 }
 
-function wageOf_(rate, status, ot) {
+function boolish_(value, fallback) {
+  if (value === true || value === "true" || value === 1 || value === "1") return true;
+  if (value === false || value === "false" || value === 0 || value === "0") return false;
+  return fallback;
+}
+
+function normalizeOtSettings_(raw) {
+  raw = raw && typeof raw === "object" ? raw : {};
+  var hours = num_(raw.workHoursPerDay);
+  return {
+    mode: raw.mode === "fixed" ? "fixed" : "multiplier",
+    multiplier: num_(raw.multiplier) > 0 ? num_(raw.multiplier) : DEFAULT_OT_SETTINGS.multiplier,
+    workHoursPerDay: hours > 0 ? hours : DEFAULT_OT_SETTINGS.workHoursPerDay,
+    fixedRate: raw.fixedRate === "" || raw.fixedRate == null ? DEFAULT_OT_SETTINGS.fixedRate : num_(raw.fixedRate),
+    rounding: raw.rounding === "exact" ? "exact" : "round",
+    allowWorkerOverride: boolish_(raw.allowWorkerOverride, true),
+    autoSyncFinance: boolish_(raw.autoSyncFinance, true)
+  };
+}
+
+function getOtSettings_() {
+  if (_ctx && _ctx.otSettings) return _ctx.otSettings;
+  var stored = parseJson_(getMeta_("otSettings"), null);
+  var settings = normalizeOtSettings_(stored || DEFAULT_OT_SETTINGS);
+  if (_ctx) _ctx.otSettings = settings;
+  return settings;
+}
+
+function roundMoney_(amount, rounding) {
+  var n = num_(amount);
+  if (rounding === "exact") return Math.round(n * 100) / 100;
+  return Math.round(n);
+}
+
+function resolveOtRule_(worker, settings) {
+  settings = normalizeOtSettings_(settings || getOtSettings_());
+  var requested = worker && worker.otRule ? String(worker.otRule) : "global";
+  var useOverride = settings.allowWorkerOverride && requested && requested !== "global";
+  if (useOverride && requested === "mult_1") {
+    return { id: requested, mode: "multiplier", multiplier: 1, workHoursPerDay: settings.workHoursPerDay, fixedRate: settings.fixedRate, rounding: settings.rounding, label: "ตัวคูณ 1.0x" };
+  }
+  if (useOverride && requested === "mult_15") {
+    return { id: requested, mode: "multiplier", multiplier: 1.5, workHoursPerDay: settings.workHoursPerDay, fixedRate: settings.fixedRate, rounding: settings.rounding, label: "ตัวคูณ 1.5x" };
+  }
+  if (useOverride && requested === "mult_2") {
+    return { id: requested, mode: "multiplier", multiplier: 2, workHoursPerDay: settings.workHoursPerDay, fixedRate: settings.fixedRate, rounding: settings.rounding, label: "ตัวคูณ 2.0x" };
+  }
+  if (useOverride && requested === "fixed_100") {
+    return { id: requested, mode: "fixed", multiplier: settings.multiplier, workHoursPerDay: settings.workHoursPerDay, fixedRate: 100, rounding: settings.rounding, label: "เหมา 100 บาท/ชม." };
+  }
+  if (useOverride && requested === "fixed_150") {
+    return { id: requested, mode: "fixed", multiplier: settings.multiplier, workHoursPerDay: settings.workHoursPerDay, fixedRate: 150, rounding: settings.rounding, label: "เหมา 150 บาท/ชม." };
+  }
+  return {
+    id: "global",
+    mode: settings.mode,
+    multiplier: settings.multiplier,
+    workHoursPerDay: settings.workHoursPerDay,
+    fixedRate: settings.fixedRate,
+    rounding: settings.rounding,
+    label: settings.mode === "fixed"
+      ? ("เรทกลาง · เหมา " + settings.fixedRate + " บาท/ชม.")
+      : ("เรทกลาง · ตัวคูณ " + settings.multiplier + "x")
+  };
+}
+
+function otHourlyRate_(dailyRate, worker, settings) {
+  var rule = resolveOtRule_(worker, settings);
+  if (rule.mode === "fixed") return num_(rule.fixedRate);
+  var hours = num_(rule.workHoursPerDay) || 8;
+  return num_(dailyRate) / hours * num_(rule.multiplier);
+}
+
+function wageBreakdown_(rate, status, ot, worker, settings) {
+  settings = normalizeOtSettings_(settings || getOtSettings_());
   rate = num_(rate);
+  ot = num_(ot);
+  var rule = resolveOtRule_(worker, settings);
   var base = status === "present" ? rate : status === "half" ? rate / 2 : 0;
-  var otPay = status === "absent" ? 0 : num_(ot) * (rate / 8) * 1.5;
-  return Math.round(base + otPay);
+  var hourly = otHourlyRate_(rate, worker, settings);
+  var otPayRaw = status === "absent" ? 0 : ot * hourly;
+  var total = roundMoney_(base + otPayRaw, settings.rounding);
+  return {
+    base: roundMoney_(base, settings.rounding),
+    otHours: status === "absent" ? 0 : ot,
+    otPay: status === "absent" ? 0 : roundMoney_(total - roundMoney_(base, settings.rounding), settings.rounding),
+    hourly: hourly,
+    total: total,
+    rule: rule,
+    ruleLabel: rule.label
+  };
+}
+
+function wageOf_(rate, status, ot, worker, settings) {
+  return wageBreakdown_(rate, status, ot, worker, settings).total;
 }
 
 function valuesRowId_(rowNumber, values) {
