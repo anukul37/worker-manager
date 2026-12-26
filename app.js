@@ -127,6 +127,7 @@
     syncing: false,
     saving: false,
     preserveScroll: false,
+    attDrafts: {},
     syncStatus: null
   };
 
@@ -243,12 +244,13 @@
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
   }
 
-  async function runSave(button, work, successText, after) {
+  async function runSave(button, work, successText, after, options) {
     const btn = typeof button === "string" ? $(button) : button;
     const original = btn ? btn.textContent : "";
     const btnId = btn && btn.id;
     const row = btn ? (btn.closest("tr") || btn.closest(".card") || btn.closest(".advance-card")) : null;
     const live = API.isLive();
+    const skipFlash = Boolean(options && options.skipFlash);
     if (btn && !live) {
       btn.disabled = true;
       btn.classList.add("is-saving");
@@ -265,7 +267,7 @@
         render();
       }
       const liveBtn = (btnId && $(btnId)) || (btn && document.body.contains(btn) ? btn : null);
-      if (liveBtn) flashSaved(liveBtn, liveBtn.closest("tr") || row);
+      if (liveBtn && !skipFlash) flashSaved(liveBtn, liveBtn.closest("tr") || row);
       return result;
     } catch (err) {
       toast("บันทึกไม่สำเร็จ: " + (err && err.message ? err.message : String(err)), true, true);
@@ -630,11 +632,54 @@
     }
   }
 
+  function attendanceConfirmKey(date, teamId) {
+    return String(date || "") + "|" + String(teamId || "");
+  }
+
+  function isTeamAttendanceConfirmed(date, teamId) {
+    const confirmations = state.data && state.data.confirmations;
+    return Boolean(confirmations && confirmations[attendanceConfirmKey(date, teamId)]);
+  }
+
+  function hasAttendanceDrafts() {
+    return Object.keys(state.attDrafts || {}).length > 0;
+  }
+
+  function clearAttendanceDrafts() {
+    state.attDrafts = {};
+  }
+
+  function attViewOf(date, workerId) {
+    if (date === state.attendanceDate && state.attDrafts && state.attDrafts[workerId]) {
+      return state.attDrafts[workerId];
+    }
+    return attOf(date, workerId);
+  }
+
+  function setAttendanceDraft(workerId, patch) {
+    const saved = attOf(state.attendanceDate, workerId) || { status: "present", otHours: 0 };
+    const current = (state.attDrafts && state.attDrafts[workerId]) || {
+      status: saved.status || "present",
+      otHours: Number(saved.otHours) || 0
+    };
+    const next = {
+      status: patch.status || current.status || "present",
+      otHours: patch.otHours != null ? Number(patch.otHours) || 0 : (Number(current.otHours) || 0)
+    };
+    if (next.status === "absent") next.otHours = 0;
+    if (!state.attDrafts) state.attDrafts = {};
+    if (saved.status && next.status === saved.status && Number(next.otHours) === (Number(saved.otHours) || 0)) {
+      delete state.attDrafts[workerId];
+    } else {
+      state.attDrafts[workerId] = next;
+    }
+  }
+
   function attendanceRollup(teamId, date) {
     const members = workersOf(teamId);
     let present = 0, half = 0, absent = 0, ot = 0, wage = 0, marked = 0;
     members.forEach(function (w) {
-      const a = attOf(date, w.id);
+      const a = attViewOf(date, w.id);
       if (!a) return;
       marked += 1;
       if (a.status === "present") present += 1;
@@ -654,17 +699,29 @@
     const members = workersOf(state.attendanceTeamId);
     const q = state.attendanceSearch.trim().toLowerCase();
     const visible = members.filter(function (w) {
-      const a = attOf(state.attendanceDate, w.id);
+      const a = attViewOf(state.attendanceDate, w.id);
       if (state.hideNormal && a && a.status === "present" && !(Number(a.otHours) > 0)) return false;
       if (!q) return true;
       return (w.name + " " + w.code + " " + w.role).toLowerCase().indexOf(q) >= 0;
     });
     const roll = attendanceRollup(state.attendanceTeamId, state.attendanceDate);
+    const confirmed = isTeamAttendanceConfirmed(state.attendanceDate, state.attendanceTeamId);
+    const dirty = hasAttendanceDrafts();
     const totalWorkers = state.data.workers.filter(function (w) { return w.active !== false; }).length;
     const logs = (state.data.teamLogs || []).filter(function (l) { return l.teamId === state.attendanceTeamId; }).slice(0, 5);
+    const confirmBtn = confirmed && !dirty
+      ? '<button class="btn confirmed" id="confirmTeam" type="button" disabled>✓ ยืนยันเช็กชื่อแล้ว</button>'
+      : confirmed && dirty
+        ? '<button class="btn amber" id="confirmTeam" type="button">บันทึกการแก้ไขเช็กชื่อ</button>'
+        : '<button class="btn primary" id="confirmTeam" type="button">ยืนยันเช็กชื่อทีมนี้</button>';
+    const confirmStatus = confirmed && !dirty
+      ? '<div class="banner ok att-confirm-status"><span class="status approved">✓ ยืนยันเช็กชื่อทีมนี้แล้ว (' + roll.marked + " / " + roll.total + " คน)</span></div>"
+      : confirmed && dirty
+        ? '<div class="banner info att-confirm-status">มีการแก้ไขเช็กชื่อที่ยังไม่ได้บันทึก</div>'
+        : "";
 
     const rows = visible.map(function (w) {
-      const a = attOf(state.attendanceDate, w.id) || { status: "", otHours: 0, wage: 0 };
+      const a = attViewOf(state.attendanceDate, w.id) || { status: "", otHours: 0, wage: 0 };
       const y = attOf(yesterday(), w.id);
       const wage = a.status ? workerWage(w, a.status, a.otHours).total : 0;
       const otHours = Number(a.otHours || 0);
@@ -711,11 +768,12 @@
       '<div class="actions" style="margin-top:12px">' +
         '<button class="btn emerald" id="markAllPresent" type="button">มาครบทั้งทีม (1 คลิก)</button>' +
         '<button class="btn" id="copyYesterday" type="button">คัดลอกจากเมื่อวาน</button>' +
-        '<button class="btn primary" id="confirmTeam" type="button">ยืนยันเช็กชื่อทีมนี้</button>' +
+        confirmBtn +
         '<label class="toggle"><input id="hideNormal" type="checkbox"' + (state.hideNormal ? " checked" : "") + "> ซ่อนคนมาปกติ (ดูเฉพาะคนยกเว้น)</label>" +
       "</div>" +
       '<p class="note" style="margin:10px 0 0">แสดงคนงานทั้งหมดในทีม ' + members.length + " คน จากกำลังคนทั้งโครงการ " + totalWorkers +
         " คน · ตัวเลือกซ่อนคนมาปกติปิดไว้เป็นค่าเริ่มต้น เพื่อให้เห็นทุกคนตอนติ๊กขาด</p></section>" +
+      confirmStatus +
       '<section class="banner live-roll">' +
         '<div class="metric"><span>มา</span><b class="num">' + roll.present + "</b></div>" +
         '<div class="metric"><span>ขาด</span><b class="num">' + roll.absent + "</b></div>" +
@@ -3054,6 +3112,7 @@
       state.data = result.data;
       if (kind === "site" && state.siteId === row.id) state.siteId = "";
       if (kind === "contract" && state.contractId === row.id) state.contractId = "";
+      if (kind === "attendance") clearAttendanceDrafts();
       closeEntityDelete();
       state.preserveScroll = true;
       render();
@@ -3252,6 +3311,7 @@
       });
       state.data = result.data;
       toast(queuedToast(result, "บันทึกสำเร็จ ✓ เช็กชื่อ " + (worker ? worker.name : workerId)));
+      state.preserveScroll = true;
       render();
     } catch (err) {
       toast("บันทึกไม่สำเร็จ: " + err.message, true, true);
@@ -3295,8 +3355,8 @@
   }
 
   function bindAttendance() {
-    $("attTeam").addEventListener("change", function () { state.attendanceTeamId = this.value; render(); });
-    $("attDate").addEventListener("change", function () { state.attendanceDate = this.value; render(); });
+    $("attTeam").addEventListener("change", function () { state.attendanceTeamId = this.value; clearAttendanceDrafts(); render(); });
+    $("attDate").addEventListener("change", function () { state.attendanceDate = this.value; clearAttendanceDrafts(); render(); });
     $("attSearch").addEventListener("input", function () {
       state.attendanceSearch = this.value;
       const pos = this.selectionStart;
@@ -3306,6 +3366,14 @@
     });
     $("hideNormal").addEventListener("change", function () { state.hideNormal = this.checked; render(); });
     $("markAllPresent").addEventListener("click", function () {
+      if (isTeamAttendanceConfirmed(state.attendanceDate, state.attendanceTeamId)) {
+        workersOf(state.attendanceTeamId).forEach(function (w) {
+          setAttendanceDraft(w.id, { status: "present", otHours: 0 });
+        });
+        state.preserveScroll = true;
+        render();
+        return;
+      }
       const records = workersOf(state.attendanceTeamId).map(function (w) {
         return { workerId: w.id, teamId: w.teamId, status: "present", otHours: 0 };
       });
@@ -3315,6 +3383,15 @@
     });
     $("copyYesterday").addEventListener("click", function () {
       const y = MockData.addDays(state.attendanceDate, -1);
+      if (isTeamAttendanceConfirmed(state.attendanceDate, state.attendanceTeamId)) {
+        workersOf(state.attendanceTeamId).forEach(function (w) {
+          const prev = attOf(y, w.id);
+          setAttendanceDraft(w.id, { status: prev ? prev.status : "present", otHours: prev ? prev.otHours : 0 });
+        });
+        state.preserveScroll = true;
+        render();
+        return;
+      }
       const records = workersOf(state.attendanceTeamId).map(function (w) {
         const prev = attOf(y, w.id);
         return { workerId: w.id, teamId: w.teamId, status: prev ? prev.status : "present", otHours: prev ? prev.otHours : 0 };
@@ -3324,25 +3401,54 @@
       }, "บันทึกสำเร็จ ✓ คัดลอกจากเมื่อวาน").catch(function () {});
     });
     $("confirmTeam").addEventListener("click", function () {
+      if (this.disabled) return;
+      const dirty = hasAttendanceDrafts();
       const records = workersOf(state.attendanceTeamId).map(function (w) {
-        const a = attOf(state.attendanceDate, w.id);
+        const a = attViewOf(state.attendanceDate, w.id);
         return { workerId: w.id, teamId: w.teamId, status: a ? a.status : "present", otHours: a ? a.otHours : 0 };
       });
       runSave(this, function () {
         return API.mutate("saveAttendanceBatch", { date: state.attendanceDate, records: records, confirmTeamId: state.attendanceTeamId });
-      }, "บันทึกสำเร็จ ✓ ยืนยันเช็กชื่อทีมแล้ว").catch(function () {});
+      }, dirty ? "บันทึกสำเร็จ ✓ บันทึกการแก้ไขเช็กชื่อแล้ว" : "บันทึกสำเร็จ ✓ ยืนยันเช็กชื่อทีมแล้ว", function (result) {
+        if (result && result.data) state.data = result.data;
+        clearAttendanceDrafts();
+        state.preserveScroll = true;
+        render();
+      }, { skipFlash: true }).catch(function () {});
     });
     $("view").querySelectorAll(".worker-row").forEach(function (row) {
       const id = row.getAttribute("data-worker");
       row.querySelectorAll("[data-att]").forEach(function (btn) {
-        btn.addEventListener("click", function () { saveAttendance(id, { status: btn.getAttribute("data-att") }); });
+        btn.addEventListener("click", function () {
+          if (isTeamAttendanceConfirmed(state.attendanceDate, state.attendanceTeamId)) {
+            setAttendanceDraft(id, { status: btn.getAttribute("data-att") });
+            state.preserveScroll = true;
+            render();
+            return;
+          }
+          saveAttendance(id, { status: btn.getAttribute("data-att") });
+        });
       });
       row.querySelectorAll("[data-ot]").forEach(function (btn) {
-        btn.addEventListener("click", function () { saveAttendance(id, { otHours: Number(btn.getAttribute("data-ot")) }); });
+        btn.addEventListener("click", function () {
+          if (isTeamAttendanceConfirmed(state.attendanceDate, state.attendanceTeamId)) {
+            setAttendanceDraft(id, { otHours: Number(btn.getAttribute("data-ot")) });
+            state.preserveScroll = true;
+            render();
+            return;
+          }
+          saveAttendance(id, { otHours: Number(btn.getAttribute("data-ot")) });
+        });
       });
       const otSelect = row.querySelector("[data-ot-select]");
       if (otSelect) {
         otSelect.addEventListener("change", function () {
+          if (isTeamAttendanceConfirmed(state.attendanceDate, state.attendanceTeamId)) {
+            setAttendanceDraft(id, { otHours: Number(otSelect.value) });
+            state.preserveScroll = true;
+            render();
+            return;
+          }
           saveAttendance(id, { otHours: Number(otSelect.value) });
         });
       }

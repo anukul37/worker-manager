@@ -236,6 +236,15 @@ img { max-width: 100%; display: block; }
 .btn.amber { background: var(--amber); color: #fff; border-color: var(--amber); }
 .btn.amber:hover { filter: brightness(0.96); }
 .btn.emerald { background: var(--emerald); color: #fff; border-color: var(--emerald); }
+.btn.confirmed,
+.btn.confirmed:hover,
+.btn.confirmed:disabled {
+  background: var(--emerald);
+  color: #fff;
+  border-color: var(--emerald);
+  opacity: 1;
+  cursor: default;
+}
 .btn.rose { background: var(--rose); color: #fff; border-color: var(--rose); }
 .btn.ghost { background: transparent; }
 .btn.sm { padding: 7px 10px; font-size: 13px; border-radius: 10px; }
@@ -566,6 +575,8 @@ tr:last-child td { border-bottom: 0; }
 .banner.warn { background: var(--rose-soft); border-color: #fecdd3; color: #9f1239; }
 .banner.ok { background: var(--emerald-soft); border-color: #a7f3d0; color: #065f46; }
 .banner.info { background: var(--amber-soft); border-color: #fed7aa; color: #9a3412; }
+.att-confirm-status { margin: 12px 0 0; }
+.att-confirm-status .status { font-size: 13px; padding: 6px 12px; }
 .metric { display: flex; flex-direction: column; }
 .metric span { font-size: 12px; opacity: 0.8; }
 .metric b { font-size: 18px; font-variant-numeric: tabular-nums; }
