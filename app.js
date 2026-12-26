@@ -56,6 +56,7 @@
     attSummaryView: "people",
     hideNormal: false,
     siteId: "",
+    overviewJobFilter: "active",
     progPhaseName: "",
     newPhaseName: "",
     contractSiteId: "",
@@ -562,6 +563,105 @@
       '</div></div><div class="hint">' + hint + "</div></article>";
   }
 
+  function siteCustomerLabel(site) {
+    if (!site) return "";
+    const contract = (state.data.contracts || []).find(function (c) { return c.siteId === site.id; });
+    if (contract && contract.title) return contract.title;
+    const income = (state.data.transactions || []).find(function (t) {
+      return t.siteId === site.id && t.type === "income" && t.counterparty;
+    });
+    return income ? income.counterparty : (site.location || "");
+  }
+
+  function latestSiteProgressNote(site) {
+    if (!site) return "";
+    const logs = (state.data.progressLogs || []).filter(function (l) { return l.siteId === site.id; });
+    logs.sort(function (a, b) {
+      return String(b.date || b.createdAt || "").localeCompare(String(a.date || a.createdAt || ""));
+    });
+    if (logs[0] && logs[0].note) return logs[0].note;
+    const contract = (state.data.contracts || []).find(function (c) { return c.siteId === site.id; });
+    if (contract) {
+      const milestones = (state.data.milestones || []).filter(function (m) { return m.contractId === contract.id; });
+      const pending = milestones.find(function (m) { return m.status !== "paid"; }) || milestones[milestones.length - 1];
+      if (pending) return pending.name + (pending.dueDate ? " · ครบกำหนด " + pending.dueDate : "");
+    }
+    const phases = sitePhases(site);
+    const current = phases.filter(function (p) { return Number(p.progress) < 100; })[0] || phases[phases.length - 1];
+    if (current) return current.name + " · " + (current.progress || 0) + "%";
+    return site.dueDate ? "กำหนดส่งมอบ " + site.dueDate : "";
+  }
+
+  function siteProgressStatus(site) {
+    const progress = Number(site && site.progress) || 0;
+    if (site && site.status === "completed") return { key: "completed", label: "ส่งมอบแล้ว" };
+    if (progress >= 100) return { key: "completed", label: "เสร็จแล้ว" };
+    if (site && site.dueDate && site.dueDate < today() && progress < 100) return { key: "rejected", label: "เลยกำหนด" };
+    return { key: "active", label: "กำลังทำ" };
+  }
+
+  function openJobProgress(siteId) {
+    const site = siteById(siteId);
+    if (!site) return;
+    if (site.type === "contract") {
+      state.view = "contracts";
+      state.contractSiteId = site.id;
+      const contract = (state.data.contracts || []).find(function (c) { return c.siteId === site.id; });
+      if (contract) state.contractId = contract.id;
+    } else if (usesConstructionPhases(site.type)) {
+      state.view = "construction";
+      state.siteId = site.id;
+      state.progPhaseName = "";
+    } else {
+      state.view = "plans";
+      state.planSite = site.id;
+    }
+    location.hash = state.view;
+    render();
+  }
+
+  function overviewJobsHtml() {
+    const filter = state.overviewJobFilter || "active";
+    const sites = (state.data.sites || []).slice().sort(function (a, b) {
+      return (Number(b.progress) || 0) - (Number(a.progress) || 0);
+    });
+    const visible = sites.filter(function (site) {
+      if (filter === "all") return true;
+      return site.status !== "completed";
+    });
+    const activeCount = sites.filter(function (site) { return site.status !== "completed"; }).length;
+    const avg = visible.length
+      ? Math.round(visible.reduce(function (s, site) { return s + (Number(site.progress) || 0); }, 0) / visible.length)
+      : 0;
+    const rows = visible.map(function (site) {
+      const progress = Math.max(0, Math.min(100, Number(site.progress) || 0));
+      const status = siteProgressStatus(site);
+      const customer = siteCustomerLabel(site);
+      const note = latestSiteProgressNote(site);
+      return '<button class="job-progress-row" data-open-job="' + esc(site.id) + '" type="button">' +
+        '<div class="job-progress-top"><div class="job-progress-who"><strong>' + esc(site.name) + "</strong>" +
+        (customer ? '<span class="note">' + esc(customer) + "</span>" : "") +
+        '</div><span class="status ' + esc(status.key) + '">' + esc(status.label) + "</span></div>" +
+        '<div class="job-progress-meta"><span class="job-type-badge">' + esc(workTypeLabel(site.type)) + "</span>" +
+        (site.foreman ? '<span class="note">' + esc(site.foreman) + "</span>" : "") +
+        (site.dueDate ? '<span class="note">ส่งมอบ ' + esc(site.dueDate) + "</span>" : "") +
+        "</div>" +
+        '<div class="job-progress-bar"><div class="progress' + (progress >= 100 ? " ok" : "") + '"><span style="width:' + progress + '%"></span></div>' +
+        '<b class="num">' + progress + "%</b></div>" +
+        (note ? '<div class="job-progress-note">' + esc(note) + "</div>" : "") +
+      "</button>";
+    }).join("");
+    return (
+      '<section class="card job-progress-card"><div class="card-head"><h2>ความคืบหน้าของงาน</h2>' +
+        '<span class="note num">' + visible.length + " งาน · เฉลี่ย " + avg + "%</span></div>" +
+        '<div class="filter-pills job-progress-filters">' +
+          '<button class="chip filter-pill' + (filter === "active" ? " on" : "") + '" data-job-filter="active" type="button">กำลังทำ (' + activeCount + ")</button>" +
+          '<button class="chip filter-pill' + (filter === "all" ? " on" : "") + '" data-job-filter="all" type="button">ทั้งหมด (' + sites.length + ")</button>" +
+        "</div>" +
+        '<div class="job-progress-list">' + (rows || '<div class="empty">ยังไม่มีงานตามตัวกรองนี้</div>') + "</div></section>"
+    );
+  }
+
   function overviewHtml() {
     const data = state.data;
     const workers = data.workers.filter(function (w) { return w.active !== false; });
@@ -605,6 +705,7 @@
         kpiCard("งานเบิกรายคนรออนุมัติ", '<span class="count-badge">' + pending.length + "</span> " + baht(pendingSum), "รายการที่ยังไม่ได้อนุมัติ", "rose", "!") +
         kpiCard("ความคืบหน้าเฉลี่ยของไซต์", avgProgress + "%", data.sites.length + " ไซต์ในระบบ", "navy", "%") +
       "</section>" +
+      overviewJobsHtml() +
       '<section class="card"><div class="card-head"><h2>ทางลัดหน้างาน</h2></div><div class="actions">' +
         '<button class="btn primary" data-go="setup" data-focus="jobForm" type="button">+ เพิ่มงานใหม่</button>' +
         '<button class="btn" data-go="setup" data-focus="workerForm" type="button">+ เพิ่มคนงาน</button>' +
@@ -3571,6 +3672,7 @@
       });
     });
 
+    if (state.view === "overview") bindOverview();
     if (state.view === "attendance") bindAttendance();
     if (state.view === "plans") bindPlans();
     if (state.view === "construction") bindConstruction();
@@ -3579,6 +3681,22 @@
     if (state.view === "finance") bindFinance();
     if (state.view === "setup") bindSetup();
     bindEntityCrud();
+  }
+
+  function bindOverview() {
+    const view = $("view");
+    view.querySelectorAll("[data-job-filter]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.overviewJobFilter = btn.getAttribute("data-job-filter") || "active";
+        state.preserveScroll = true;
+        render();
+      });
+    });
+    view.querySelectorAll("[data-open-job]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        openJobProgress(btn.getAttribute("data-open-job"));
+      });
+    });
   }
 
   function bindAttendance() {
