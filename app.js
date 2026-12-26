@@ -4,15 +4,26 @@
  */
 (function () {
   const NAV = [
-    { id: "overview", label: "ภาพรวม", sub: "สรุปกำลังคน ค่าแรง และงานที่รออนุมัติ", icon: "home" },
-    { id: "attendance", label: "เช็กชื่อประจำวัน", sub: "ติ๊กมา ครึ่งวัน ขาด และ OT ได้ในคลิกเดียว", icon: "check" },
-    { id: "plans", label: "แผนงานรายวัน", sub: "วางแผนทีม ติดตามสถานะ และเทียบคนมาจริงกับแผน", icon: "plan" },
-    { id: "construction", label: "งานก่อสร้าง", sub: "ความคืบหน้ารายเฟส งบค่าแรง และรูปหน้างาน", icon: "build" },
-    { id: "contracts", label: "งานเหมา", sub: "ทะเบียนสัญญา งวดงาน ประกันผลงาน และ VO", icon: "file" },
-    { id: "advances", label: "ค่าแรงคนงาน", sub: "สรุปจ่ายค่าแรง เบิกเงินรายคน และเงินเพิ่มพิเศษ", icon: "cash" },
-    { id: "finance", label: "รายรับ–รายจ่าย", sub: "เงินเข้า เงินออก หมวดหมู่ และกระแสเงินสดรายไซต์", icon: "ledger" },
-    { id: "setup", label: "ฐานข้อมูล", sub: "ไซต์ คนงาน เรท OT บัญชี และหมวดหมู่รายรับ–รายจ่าย", icon: "users" }
+    { id: "overview", label: "ภาพรวม", sub: "สรุปกำลังคน ค่าแรง และงานที่รออนุมัติ", icon: "home", group: "งานประจำวัน" },
+    { id: "attendance", label: "เช็กชื่อประจำวัน", sub: "ติ๊กมา ครึ่งวัน ขาด และ OT ได้ในคลิกเดียว", icon: "check", group: "งานประจำวัน" },
+    { id: "plans", label: "แผนงานรายวัน", sub: "วางแผนทีม ติดตามสถานะ และเทียบคนมาจริงกับแผน", icon: "plan", group: "งานประจำวัน" },
+    { id: "construction", label: "งานก่อสร้าง", sub: "ความคืบหน้ารายเฟส งบค่าแรง และรูปหน้างาน", icon: "build", group: "ไซต์และสัญญา" },
+    { id: "contracts", label: "งานเหมา", sub: "ทะเบียนสัญญา งวดงาน ประกันผลงาน และ VO", icon: "file", group: "ไซต์และสัญญา" },
+    { id: "advances", label: "ค่าแรงคนงาน", sub: "สรุปจ่ายค่าแรง เบิกเงินรายคน และเงินเพิ่มพิเศษ", icon: "cash", group: "การเงิน" },
+    { id: "finance", label: "รายรับ–รายจ่าย", sub: "เงินเข้า เงินออก หมวดหมู่ และกระแสเงินสดรายไซต์", icon: "ledger", group: "การเงิน" },
+    { id: "setup", label: "ฐานข้อมูล", sub: "ไซต์ คนงาน เรท OT บัญชี และหมวดหมู่รายรับ–รายจ่าย", icon: "users", group: "ระบบ" }
   ];
+
+  const TOP_ACTIONS = {
+    overview: { label: "+ เพิ่มงานใหม่", view: "setup", focus: "jobForm" },
+    attendance: { label: "สรุป & พิมพ์รายงาน", view: "attendance", attTab: "summary" },
+    plans: { label: "+ วางแผนงาน", view: "plans", planTab: "form" },
+    construction: { label: "+ เพิ่มงานใหม่", view: "setup", focus: "jobForm" },
+    contracts: { label: "+ เพิ่มงานใหม่", view: "setup", focus: "jobForm" },
+    advances: { label: "เบิกเงินรายคน", view: "advances", payTab: "advances" },
+    finance: { label: "+ บันทึกใหม่", view: "finance", finTab: "new" },
+    setup: { label: "+ เพิ่มคนงาน", view: "setup", focus: "workerForm" }
+  };
 
   const ICONS = {
     home: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -476,8 +487,14 @@
   }
 
   function renderNav() {
+    let lastGroup = "";
     const html = NAV.map(function (item) {
-      return '<button type="button" data-view="' + item.id + '" class="' + (state.view === item.id ? "active" : "") + '">' +
+      let prefix = "";
+      if (item.group && item.group !== lastGroup) {
+        prefix = '<div class="nav-group-label">' + item.group + "</div>";
+        lastGroup = item.group;
+      }
+      return prefix + '<button type="button" data-view="' + item.id + '" class="' + (state.view === item.id ? "active" : "") + '">' +
         ICONS[item.icon] + "<span>" + item.label + "</span></button>";
     }).join("");
     $("sideNav").innerHTML = html;
@@ -518,6 +535,25 @@
     pill.className = "pill " + cls;
     pill.innerHTML = '<span class="dot"></span><span class="pill-label-full">' + label + '</span><span class="pill-label-short">' + short + "</span>";
     pill.title = live ? "คิวซิงค์ข้อมูล" : label;
+    const topAction = $("topActionBtn");
+    const action = TOP_ACTIONS[state.view] || TOP_ACTIONS.overview;
+    if (topAction) {
+      topAction.hidden = false;
+      topAction.textContent = action.label;
+    }
+  }
+
+  function runTopAction() {
+    const action = TOP_ACTIONS[state.view] || TOP_ACTIONS.overview;
+    if (action.view) state.view = action.view;
+    if (action.attTab) state.attendanceTab = action.attTab;
+    if (action.planTab) state.planTab = action.planTab;
+    if (action.payTab) state.payrollTab = action.payTab;
+    if (action.finTab) state.financeTab = action.finTab;
+    if (action.focus === "jobForm" || action.focus === "workerForm") state.setupTab = "registry";
+    location.hash = state.view;
+    render();
+    if (action.focus && $(action.focus)) $(action.focus).scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function kpiCard(label, value, hint, tone, icon) {
@@ -578,7 +614,7 @@
       "</div></section>" +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>สถานะทีมวันนี้</h2><span class="note">' + esc(today()) + "</span></div>" +
-          '<div class="table-wrap"><table><thead><tr><th>ทีม</th><th>ไซต์</th><th>โฟร์แมน</th><th>มา/ทั้งหมด</th><th>ขาด</th><th>ครึ่งวัน</th><th>OT</th><th>สถานะ</th></tr></thead><tbody>' +
+          '<div class="table-wrap"><table><thead><tr><th>ทีม</th><th>ไซต์</th><th>โฟร์แมน</th><th class="num">มา/ทั้งหมด</th><th class="num">ขาด</th><th class="num">ครึ่งวัน</th><th class="num">OT</th><th>สถานะ</th></tr></thead><tbody>' +
           teamRows + "</tbody></table></div></article>" +
         '<article class="card"><div class="card-head"><h2>สัดส่วนต้นทุนแรงงาน</h2></div><div class="chart-box"><canvas id="costDonut"></canvas></div></article>' +
       "</section>" +
@@ -627,7 +663,7 @@
           laborRows.push({ label: workTypeLabel(key), value: labor[key] || 0 });
         }
       });
-      const donutColors = ["#0F172A", "#D97706", "#059669", "#2563EB", "#7C3AED", "#DB2777", "#0F766E"];
+      const donutColors = ["#1A73E8", "#0EA5E9", "#059669", "#F59E0B", "#E11D48", "#6366F1", "#0F766E"];
       state.charts.push(new Chart(donut, {
         type: "doughnut",
         data: {
@@ -644,8 +680,8 @@
         data: {
           labels: rows.map(function (r) { return r.name; }),
           datasets: [
-            { label: "ค่าแรงรายวัน", data: rows.map(function (r) { return r.daily; }), backgroundColor: "#D97706", borderRadius: 8 },
-            { label: "งวดงานเหมา", data: rows.map(function (r) { return r.contract; }), backgroundColor: "#0F172A", borderRadius: 8 }
+            { label: "ค่าแรงรายวัน", data: rows.map(function (r) { return r.daily; }), backgroundColor: "#1A73E8", borderRadius: 6 },
+            { label: "งวดงานเหมา", data: rows.map(function (r) { return r.contract; }), backgroundColor: "#94A3B8", borderRadius: 6 }
           ]
         },
         options: {
@@ -1246,7 +1282,7 @@
         '<div class="pay-legend"><span><i class="pay-base"></i>ค่าแรงปกติ</span><span><i class="pay-ot"></i>OT</span><span><i class="pay-bonus"></i>เงินเพิ่ม</span></div>' +
         '<div class="pay-bars">' + (bars || '<div class="empty">ยังไม่มียอดค่าแรงในช่วงนี้</div>') + "</div></section>" +
       '<section class="card"><div class="card-head"><h2>สรุปรายคน</h2><span class="note num">' + rows.length + " คน</span></div>" +
-        '<div class="table-wrap payroll-table-desktop"><table class="compact payroll-table"><thead><tr><th>คนงาน</th><th>ทีม</th><th>วันมา</th><th>ค่าแรงปกติ</th><th>OT (ชม.)</th><th>สูตร OT ที่ใช้</th><th>ค่า OT</th><th>เงินเพิ่ม</th><th>หักเบิก</th><th>จ่ายสุทธิ</th><th>จ่ายแล้ว</th><th>คงเหลือ</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        '<div class="table-wrap payroll-table-desktop"><table class="compact payroll-table"><thead><tr><th>คนงาน</th><th>ทีม</th><th class="num">วันมา</th><th class="num">ค่าแรงปกติ</th><th class="num">OT (ชม.)</th><th>สูตร OT ที่ใช้</th><th class="num">ค่า OT</th><th class="num">เงินเพิ่ม</th><th class="num">หักเบิก</th><th class="num">จ่ายสุทธิ</th><th class="num">จ่ายแล้ว</th><th class="num">คงเหลือ</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
           (rows.length ? rows.map(function (r) {
             return "<tr><td><strong>" + esc(r.worker.name) + "</strong><div class='note'>" + esc(r.worker.code) + "</div></td><td>" +
               esc(r.team ? r.team.name : "—") + "</td><td class='num'>" + r.pay.days + "</td><td class='num'>" + money(r.pay.base) +
@@ -1631,7 +1667,7 @@
   }
 
   function financeDonutColor(index) {
-    const colors = ["#EA580C", "#0F172A", "#0F766E", "#D97706", "#0369A1", "#BE123C", "#4338CA", "#4D7C0F"];
+    const colors = ["#E11D48", "#1A73E8", "#0F766E", "#F59E0B", "#0369A1", "#BE123C", "#6366F1", "#4D7C0F"];
     return colors[index % colors.length];
   }
 
@@ -1677,7 +1713,7 @@
       "</section>" +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>กระแสเงินสดสุทธิรายไซต์</h2></div><div class="chart-box"><canvas id="finSiteBars"></canvas></div></article>' +
-        '<article class="card"><div class="card-head"><h2>สรุปยอดบัญชี</h2><button class="btn sm" data-go="setup" data-setup-tab="financeLists" data-focus="financeListsCard" type="button">จัดการในฐานข้อมูล</button></div><div class="table-wrap"><table class="compact"><thead><tr><th>บัญชี</th><th>เงินเข้า</th><th>เงินออก</th><th>คงเหลือ</th></tr></thead><tbody>' +
+        '<article class="card"><div class="card-head"><h2>สรุปยอดบัญชี</h2><button class="btn sm" data-go="setup" data-setup-tab="financeLists" data-focus="financeListsCard" type="button">จัดการในฐานข้อมูล</button></div><div class="table-wrap"><table class="compact"><thead><tr><th>บัญชี</th><th class="num">เงินเข้า</th><th class="num">เงินออก</th><th class="num">คงเหลือ</th></tr></thead><tbody>' +
           (accountRows || '<tr><td colspan="4" class="empty">ยังไม่มีบัญชี</td></tr>') +
         "</tbody></table></div></article>" +
       "</section>"
@@ -1712,7 +1748,7 @@
       '<div class="subtotal-bar"><span>รายรับ <b class="amount-in num">' + baht(inn) + "</b></span><span>รายจ่าย <b class='amount-out num'>" + baht(out) +
         "</b></span><span>สุทธิ <b class='num'>" + baht(inn - out) + "</b></span></div>" +
       '<p class="note finance-edit-note">รายการที่บันทึกเองแก้ไขและลบได้ ส่วนรายการที่ดึงอัตโนมัติให้แก้ที่งานต้นทาง เช่น จ่ายค่าแรง เบิกรายคน หรืองวดงาน</p>' +
-      '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>วันที่</th><th>ไซต์งาน</th><th>รายการ / คู่ค้า</th><th>หมวดหมู่</th><th>ที่มา</th><th>บัญชี</th><th>สลิป</th><th>สถานะ</th><th>จำนวนเงิน</th><th></th></tr></thead><tbody>' +
+      '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>วันที่</th><th>ไซต์งาน</th><th>รายการ / คู่ค้า</th><th>หมวดหมู่</th><th>ที่มา</th><th>บัญชี</th><th>สลิป</th><th>สถานะ</th><th class="num">จำนวนเงิน</th><th></th></tr></thead><tbody>' +
         (rows.length ? rows.map(function (t) {
           const site = siteById(t.siteId);
           const acc = (state.data.accounts || []).find(function (a) { return a.id === t.accountId; });
@@ -2190,8 +2226,8 @@
         data: {
           labels: labels,
           datasets: [
-            { label: "รายรับ", data: labels.map(function (m) { return months[m].income; }), backgroundColor: "#0F766E", borderRadius: 8 },
-            { label: "รายจ่าย", data: labels.map(function (m) { return months[m].expense; }), backgroundColor: "#EA580C", borderRadius: 8 }
+            { label: "รายรับ", data: labels.map(function (m) { return months[m].income; }), backgroundColor: "#1A73E8", borderRadius: 6 },
+            { label: "รายจ่าย", data: labels.map(function (m) { return months[m].expense; }), backgroundColor: "#F43F5E", borderRadius: 6 }
           ]
         },
         options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { font: { family: "IBM Plex Sans Thai" } } } } }
@@ -2239,7 +2275,7 @@
         type: "bar",
         data: {
           labels: siteRows.map(function (r) { return r.name; }),
-          datasets: [{ label: "คงเหลือสุทธิ", data: siteRows.map(function (r) { return r.net; }), backgroundColor: "#0F766E", borderRadius: 8 }]
+          datasets: [{ label: "คงเหลือสุทธิ", data: siteRows.map(function (r) { return r.net; }), backgroundColor: "#1A73E8", borderRadius: 6 }]
         },
         options: { maintainAspectRatio: false, plugins: { legend: { display: false } } }
       }));
@@ -2751,8 +2787,8 @@
       data: {
         labels: labels,
         datasets: [
-          { label: "คนตามแผน", data: planned, backgroundColor: "#0B2545", borderRadius: 8 },
-          { label: "คนมาจริง", data: actual, backgroundColor: "#0F766E", borderRadius: 8 }
+          { label: "คนตามแผน", data: planned, backgroundColor: "#94A3B8", borderRadius: 6 },
+          { label: "คนมาจริง", data: actual, backgroundColor: "#1A73E8", borderRadius: 6 }
         ]
       },
       options: {
@@ -4634,6 +4670,7 @@
       $("drawerBack").classList.remove("open");
     });
     $("settingsBtn").addEventListener("click", openSettings);
+    if ($("topActionBtn")) $("topActionBtn").addEventListener("click", runTopAction);
     $("modePill").addEventListener("click", function () { openSyncQueue().catch(function () {}); });
     if ($("closeSyncQueueBtn")) $("closeSyncQueueBtn").addEventListener("click", closeSyncQueue);
     if ($("syncQueueModal")) $("syncQueueModal").addEventListener("click", function (ev) { if (ev.target === $("syncQueueModal")) closeSyncQueue(); });
