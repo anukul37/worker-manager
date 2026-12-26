@@ -4267,14 +4267,6 @@
     if ($("discardFailedBtn")) $("discardFailedBtn").addEventListener("click", async function () {
       openEntityDelete("outbox", { id: "outbox", name: "รายการที่ส่งไม่ผ่าน" }, { warning: "รายการเหล่านี้จะถูกนำออกจากคิวซิงค์" });
     });
-    if ($("goOtSettingsBtn")) $("goOtSettingsBtn").addEventListener("click", function () {
-      closeSettings();
-      state.view = "setup";
-      state.setupTab = "wages";
-      location.hash = "setup";
-      render();
-      if ($("otSettingsCard")) $("otSettingsCard").scrollIntoView({ behavior: "smooth", block: "start" });
-    });
     $("closeSettingsBtn").addEventListener("click", closeSettings);
     $("settingsModal").addEventListener("click", function (ev) { if (ev.target === $("settingsModal")) closeSettings(); });
     $("closeLightboxBtn").addEventListener("click", closeLightbox);
