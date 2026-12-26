@@ -676,6 +676,27 @@
         updatedAt: today + "T10:44:00"
       }
     ];
+    const usedAdvanceWorkers = {};
+    advances.forEach(function (row) { usedAdvanceWorkers[row.workerId] = true; });
+    const extraAdvanceNotes = ["ค่าเดินทาง", "เบิกล่วงหน้าค่าแรง", "ค่าอาหารทำงานเย็น", "ค่ายา", "ค่าเทอมลูก", "ซ่อมรถ"];
+    const extraAdvanceStatuses = ["pending", "approved", "deducted", "deducted", "rejected", "approved"];
+    const extraAdvanceAmounts = [300, 500, 800, 1000, 1500];
+    workers.filter(function (w) { return w.active !== false && !usedAdvanceWorkers[w.id]; }).slice(0, 18).forEach(function (w, i) {
+      const day = addDays(today, -(i % 10));
+      const stamp = day + "T11:" + String(10 + (i % 40)).padStart(2, "0") + ":00";
+      advances.push({
+        id: "ADV-" + String(7 + i).padStart(2, "0"),
+        workerId: w.id,
+        type: i % 5 === 0 ? "emergency" : (i % 7 === 0 ? "contract" : "wage"),
+        amount: extraAdvanceAmounts[i % extraAdvanceAmounts.length],
+        note: extraAdvanceNotes[i % extraAdvanceNotes.length],
+        slipPhoto: "",
+        status: extraAdvanceStatuses[i % extraAdvanceStatuses.length],
+        overrideNote: "",
+        createdAt: stamp,
+        updatedAt: stamp
+      });
+    });
 
     const confirmations = {};
     confirmations[yesterday + "|T-01"] = true;
