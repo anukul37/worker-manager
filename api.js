@@ -431,6 +431,20 @@
     }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
   }
 
+  function sortFinanceLedgerRows(rows, source) {
+    const order = {};
+    (source || rows || []).forEach(function (tx, index) {
+      if (tx && tx.id != null && order[tx.id] == null) order[tx.id] = index;
+    });
+    return (rows || []).slice().sort(function (a, b) {
+      const dateCmp = String((b && b.date) || "").localeCompare(String((a && a.date) || ""));
+      if (dateCmp) return dateCmp;
+      const createdCmp = String((b && b.createdAt) || "").localeCompare(String((a && a.createdAt) || ""));
+      if (createdCmp) return createdCmp;
+      return (order[b && b.id] || 0) - (order[a && a.id] || 0);
+    });
+  }
+
   function financeCategoryBreakdown(transactions, type) {
     const rows = (transactions || []).filter(function (t) {
       if (!t || t.status === "pending") return false;
@@ -2476,6 +2490,7 @@
     isPayrollDateSettled: isPayrollDateSettled,
     financeExpenseTotal: financeExpenseTotal,
     financeCategoryBreakdown: financeCategoryBreakdown,
+    sortFinanceLedgerRows: sortFinanceLedgerRows,
     categoryNameById: categoryNameById,
     isLaborAccrualTx: isLaborAccrualTx,
     todayIso: todayIso,

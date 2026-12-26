@@ -1439,13 +1439,13 @@
     const cats = {};
     (state.data.categories || []).forEach(function (c) { cats[c.name] = true; });
     (state.data.transactions || []).forEach(function (t) { if (t.category) cats[t.category] = true; });
-    const rows = financeRows().filter(function (t) {
+    const rows = API.sortFinanceLedgerRows(financeRows().filter(function (t) {
       if (state.finType !== "all" && t.type !== state.finType) return false;
       if (state.finCategory && t.category !== state.finCategory) return false;
       const q = state.finQuery.trim().toLowerCase();
       if (q && (t.title + " " + t.counterparty + " " + t.category + " " + t.note).toLowerCase().indexOf(q) < 0) return false;
       return true;
-    });
+    }), state.data.transactions);
     const inn = rows.filter(function (t) { return t.type === "income"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
     const out = rows.filter(function (t) { return t.type === "expense"; }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
     return (
