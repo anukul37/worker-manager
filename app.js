@@ -36,6 +36,27 @@
     users: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.4"/><path d="M16 19a4.5 4.5 0 0 1 4.5-4"/></svg>'
   };
 
+  const KPI_ICONS = {
+    users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18.5c.4-3 2.6-4.7 5.5-4.7s5.1 1.7 5.5 4.7"/><circle cx="9.5" cy="8" r="3"/><path d="M16.2 7.2c1.5.3 2.6 1.5 2.8 3.1"/><path d="M15.2 4.8h5.2l-.6 2.4h-4z"/></svg>',
+    wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.2"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.1"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M12 8v4.4"/><circle cx="12" cy="16.2" r="0.7" fill="currentColor"/></svg>',
+    trend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16.5 9.2 11l3.4 3.2L20 7.5"/><path d="M14.5 7.5H20V13"/></svg>',
+    calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3.5v3M16 3.5v3M4 10h16"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M12 8v4.2l2.6 1.6"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>',
+    minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 12h12"/></svg>',
+    sum: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6h10L11 12l6 6H7"/></svg>',
+    in: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/></svg>',
+    out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/></svg>',
+    list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 7h12M8 12h12M8 17h12"/><circle cx="4.5" cy="7" r="0.8" fill="currentColor"/><circle cx="4.5" cy="12" r="0.8" fill="currentColor"/><circle cx="4.5" cy="17" r="0.8" fill="currentColor"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.2 17 19 7.5"/></svg>'
+  };
+
+  const META_ICONS = {
+    user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3"/><path d="M5.5 19a6.5 6.5 0 0 1 13 0"/></svg>',
+    calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3.5v3M16 3.5v3M4 10h16"/></svg>'
+  };
+
   const DEFAULT_PHASES = ["งานดิน/ฐานราก", "โครงสร้าง ค.ส.ล.", "ก่ออิฐ/ฉาบปูน", "กระเบื้อง/สถาปัตย์", "ระบบไฟ/ประปา"];
 
   const state = {
@@ -557,10 +578,16 @@
     if (action.focus && $(action.focus)) $(action.focus).scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  function kpiCard(label, value, hint, tone, icon) {
+  function kpiIcon(name) {
+    return KPI_ICONS[name] || KPI_ICONS.trend;
+  }
+
+  function kpiCard(label, value, hint, tone, icon, pill) {
     return '<article class="card kpi"><div class="kpi-top"><div><div class="label">' + label +
-      '</div><div class="value num">' + value + '</div></div><div class="badge-ico ' + tone + '">' + icon +
-      '</div></div><div class="hint">' + hint + "</div></article>";
+      '</div><div class="value num">' + value + '</div></div><div class="badge-ico ' + tone + '">' + kpiIcon(icon) +
+      '</div></div><div class="kpi-foot">' +
+      (pill ? '<span class="kpi-pill ' + esc(pill.tone || tone) + '">' + pill.text + "</span>" : "") +
+      '<span class="hint">' + hint + "</span></div></article>";
   }
 
   function siteCustomerLabel(site) {
@@ -638,27 +665,29 @@
       const status = siteProgressStatus(site);
       const customer = siteCustomerLabel(site);
       const note = latestSiteProgressNote(site);
+      const fill = progress >= 75 ? "high" : (progress >= 40 ? "mid" : "low");
       return '<button class="job-progress-row" data-open-job="' + esc(site.id) + '" type="button">' +
         '<div class="job-progress-top"><div class="job-progress-who"><strong>' + esc(site.name) + "</strong>" +
         (customer ? '<span class="note">' + esc(customer) + "</span>" : "") +
-        '</div><span class="status ' + esc(status.key) + '">' + esc(status.label) + "</span></div>" +
-        '<div class="job-progress-meta"><span class="job-type-badge">' + esc(workTypeLabel(site.type)) + "</span>" +
-        (site.foreman ? '<span class="note">' + esc(site.foreman) + "</span>" : "") +
-        (site.dueDate ? '<span class="note">ส่งมอบ ' + esc(site.dueDate) + "</span>" : "") +
-        "</div>" +
-        '<div class="job-progress-bar"><div class="progress' + (progress >= 100 ? " ok" : "") + '"><span style="width:' + progress + '%"></span></div>' +
+        '</div><div class="job-progress-side"><span class="status ' + esc(status.key) + '"><i></i>' + esc(status.label) +
+        '</span><span class="job-progress-chevron" aria-hidden="true">›</span></div></div>' +
+        '<div class="job-progress-bar"><div class="progress job-fill ' + fill + '"><span style="width:' + progress + '%"></span></div>' +
         '<b class="num">' + progress + "%</b></div>" +
+        '<div class="job-progress-meta"><span class="job-type-badge">' + esc(workTypeLabel(site.type)) + "</span>" +
+        (site.foreman ? '<span class="job-meta-item">' + META_ICONS.user + esc(site.foreman) + "</span>" : "") +
+        (site.dueDate ? '<span class="job-meta-item">' + META_ICONS.calendar + esc(site.dueDate) + "</span>" : "") +
+        "</div>" +
         (note ? '<div class="job-progress-note">' + esc(note) + "</div>" : "") +
       "</button>";
     }).join("");
     return (
-      '<section class="card job-progress-card"><div class="card-head"><h2>ความคืบหน้าของงาน</h2>' +
+      '<section class="job-progress-card"><div class="card-head job-progress-head"><h2>ความคืบหน้าของงาน</h2>' +
         '<span class="note num">' + visible.length + " งาน · เฉลี่ย " + avg + "%</span></div>" +
         '<div class="filter-pills job-progress-filters">' +
           '<button class="chip filter-pill' + (filter === "active" ? " on" : "") + '" data-job-filter="active" type="button">กำลังทำ (' + activeCount + ")</button>" +
           '<button class="chip filter-pill' + (filter === "all" ? " on" : "") + '" data-job-filter="all" type="button">ทั้งหมด (' + sites.length + ")</button>" +
         "</div>" +
-        '<div class="job-progress-list">' + (rows || '<div class="empty">ยังไม่มีงานตามตัวกรองนี้</div>') + "</div></section>"
+        '<div class="job-progress-list">' + (rows || '<div class="card empty">ยังไม่มีงานตามตัวกรองนี้</div>') + "</div></section>"
     );
   }
 
@@ -700,10 +729,10 @@
 
     return (
       '<section class="grid kpi-grid">' +
-        kpiCard("มาทำงานวันนี้", present + " / " + workers.length + " คน", Object.keys(teamsToday).length + " ทีมมีบันทึกวันนี้", "emerald", "👷") +
-        kpiCard("ค่าแรงรายวันสัปดาห์นี้", baht(weekWage), "นับตั้งแต่วันจันทร์ถึงวันนี้", "amber", "฿") +
-        kpiCard("งานเบิกรายคนรออนุมัติ", '<span class="count-badge">' + pending.length + "</span> " + baht(pendingSum), "รายการที่ยังไม่ได้อนุมัติ", "rose", "!") +
-        kpiCard("ความคืบหน้าเฉลี่ยของไซต์", avgProgress + "%", data.sites.length + " ไซต์ในระบบ", "navy", "%") +
+        kpiCard("มาทำงานวันนี้", present + " / " + workers.length + " คน", Object.keys(teamsToday).length + " ทีมมีบันทึกวันนี้", "emerald", "users", { tone: "emerald", text: (workers.length ? Math.round((present / workers.length) * 100) : 0) + "% มาทำงาน" }) +
+        kpiCard("ค่าแรงรายวันสัปดาห์นี้", baht(weekWage), "นับตั้งแต่วันจันทร์ถึงวันนี้", "amber", "wallet") +
+        kpiCard("งานเบิกรายคนรออนุมัติ", baht(pendingSum), "รายการที่ยังไม่ได้อนุมัติ", "rose", "alert", { tone: "rose", text: pending.length + " รายการรอ" }) +
+        kpiCard("ความคืบหน้าเฉลี่ยของไซต์", avgProgress + "%", data.sites.length + " ไซต์ในระบบ", "navy", "trend") +
       "</section>" +
       overviewJobsHtml() +
       '<section class="card"><div class="card-head"><h2>ทางลัดหน้างาน</h2></div><div class="actions">' +
@@ -961,10 +990,10 @@
         "</div>" +
         '<p class="note" style="margin:10px 0 0">' + esc(range.label) + " · " + esc(range.start) + " ถึง " + esc(range.end) + " · " + esc(scopeLabel) + "</p></section>" +
         '<section class="grid kpi-grid">' +
-          kpiCard("วันทำงานรวม", (totals.present + totals.half) + " วัน", "มา " + totals.present + " · ครึ่งวัน " + totals.half + " · ขาด " + totals.absent, "navy", "วัน") +
-          kpiCard("ชั่วโมง OT รวม", totals.otHours + " ชม.", "รวมทุกคนตามตัวกรอง", "amber", "OT") +
-          kpiCard("ค่าแรง + OT + เงินเพิ่มรวม", money(totals.wage + totals.bonus), "ค่าแรง " + money(totals.wage) + " · เงินเพิ่ม " + money(totals.bonus), "emerald", "฿") +
-          kpiCard("หักเบิก / ยอดสุทธิ", money(totals.net), "หักเบิก " + money(totals.advanced) + " · ค้างจ่าย " + money(totals.remain), "rose", "Σ") +
+          kpiCard("วันทำงานรวม", (totals.present + totals.half) + " วัน", "มา " + totals.present + " · ครึ่งวัน " + totals.half + " · ขาด " + totals.absent, "navy", "calendar") +
+          kpiCard("ชั่วโมง OT รวม", totals.otHours + " ชม.", "รวมทุกคนตามตัวกรอง", "amber", "clock") +
+          kpiCard("ค่าแรง + OT + เงินเพิ่มรวม", money(totals.wage + totals.bonus), "ค่าแรง " + money(totals.wage) + " · เงินเพิ่ม " + money(totals.bonus), "emerald", "wallet") +
+          kpiCard("หักเบิก / ยอดสุทธิ", money(totals.net), "หักเบิก " + money(totals.advanced) + " · ค้างจ่าย " + money(totals.remain), "rose", "sum") +
         "</section>" +
         '<section class="card att-no-print"><div class="subtabs">' +
           [["people", "สรุปรายคน"], ["history", "ประวัติเช็กชื่อรายวัน"]].map(function (item) {
@@ -1368,10 +1397,10 @@
         '<button class="btn sm" data-go="setup" data-setup-tab="wages" data-focus="otSettingsCard" type="button">แก้เรทในหน้าฐานข้อมูล</button>' +
       '</div><p class="note" style="margin:10px 0 0">' + esc(range.label) + " · " + esc(range.start) + " ถึง " + esc(range.end) + "</p></section>" +
       '<section class="grid kpi-grid">' +
-        kpiCard("ค่าแรงปกติ + OT", money(totals.base + totals.otPay), "OT " + totals.otHours + " ชม. · " + money(totals.otPay), "amber", "฿") +
-        kpiCard("เงินเพิ่มพิเศษรวม", money(totals.bonus), rows.filter(function (r) { return r.pay.bonus > 0; }).length + " คนได้รับเงินเพิ่ม", "emerald", "+") +
-        kpiCard("หักเงินเบิกรายคน", money(totals.advanced), "รวมรายการรออนุมัติ อนุมัติแล้ว และหักแล้ว", "rose", "−") +
-        kpiCard("ยอดสุทธิต้องจ่าย", money(totals.payableRemain), "คงเหลือที่ต้องจ่ายจริง · จ่ายแล้ว " + money(totals.paidNet), "navy", "Σ") +
+        kpiCard("ค่าแรงปกติ + OT", money(totals.base + totals.otPay), "OT " + totals.otHours + " ชม. · " + money(totals.otPay), "amber", "wallet") +
+        kpiCard("เงินเพิ่มพิเศษรวม", money(totals.bonus), rows.filter(function (r) { return r.pay.bonus > 0; }).length + " คนได้รับเงินเพิ่ม", "emerald", "plus") +
+        kpiCard("หักเงินเบิกรายคน", money(totals.advanced), "รวมรายการรออนุมัติ อนุมัติแล้ว และหักแล้ว", "rose", "minus") +
+        kpiCard("ยอดสุทธิต้องจ่าย", money(totals.payableRemain), "คงเหลือที่ต้องจ่ายจริง · จ่ายแล้ว " + money(totals.paidNet), "navy", "sum") +
       "</section>" +
       '<section class="card"><div class="card-head"><h2>จ่ายค่าแรง / ปิดยอด</h2><span class="note">ใช้ได้แม้ยังไม่ถึงรอบบิล เช่น งานเสร็จก่อนกำหนด</span></div>' +
         '<p class="note">ยอดที่กดจ่ายที่นี่คือเงินคงเหลือหลังหักเบิก และจะถูกบันทึกเป็นรายจ่ายในหน้ารายรับ–รายจ่าย คู่กับรายการเบิกรายคนที่จ่ายไปแล้ว</p>' +
@@ -1800,10 +1829,10 @@
         '<button class="btn sm" id="exportFinanceCsv2" type="button">ส่งออก CSV</button>' +
       "</div></section>" +
       '<section class="grid kpi-grid">' +
-        kpiCard("รายรับจริง (รับเงินแล้ว)", baht(income), rows.filter(function (t) { return t.type === "income" && t.status !== "pending"; }).length + " รายการ", "emerald", "↑") +
-        kpiCard("รายจ่ายจริง (จ่ายแล้ว)", baht(expense), rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).length + " รายการ", "amber", "↓") +
-        kpiCard("คงเหลือสุทธิ (กำไรเงินสด)", baht(income - expense), "รายรับจริง − รายจ่ายจริง", "navy", "฿") +
-        kpiCard("รายการรอดำเนินการ (รอรับ / รอจ่าย)", pending.length + " · " + baht(pendingSum), "ยังไม่ตัดยอดเงินสด", "rose", "!") +
+        kpiCard("รายรับจริง (รับเงินแล้ว)", baht(income), rows.filter(function (t) { return t.type === "income" && t.status !== "pending"; }).length + " รายการ", "emerald", "in") +
+        kpiCard("รายจ่ายจริง (จ่ายแล้ว)", baht(expense), rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).length + " รายการ", "amber", "out") +
+        kpiCard("คงเหลือสุทธิ (กำไรเงินสด)", baht(income - expense), "รายรับจริง − รายจ่ายจริง", "navy", "wallet") +
+        kpiCard("รายการรอดำเนินการ (รอรับ / รอจ่าย)", pending.length + " · " + baht(pendingSum), "ยังไม่ตัดยอดเงินสด", "rose", "alert") +
       "</section>" +
       '<section class="card"><p class="note">รายจ่ายค่าแรงนับเฉพาะเงินที่จ่ายออกจริง คือเงินเบิกรายคน และยอดจ่ายค่าแรงสุทธิหลังหักเบิก ค่าแรงจากเช็กชื่อและเงินเพิ่มพิเศษยังไม่ถูกนับจนกว่าจะกดจ่ายค่าแรง</p></section>' +
       financeCategoryBreakdownHtml(rows) +
@@ -2762,10 +2791,10 @@
         '<label class="toggle"><input id="planDelayedOnly" type="checkbox"' + (state.planDelayedOnly ? " checked" : "") + "> เฉพาะติดปัญหา / เลื่อน</label>" +
       "</div></section>" +
       '<section class="grid kpi-grid">' +
-        kpiCard("รายการแผนงาน", String(rows.length), "เสร็จแล้ว " + done + " รายการ", "navy", "☰") +
-        kpiCard("คนมาจริง / คนตามแผน", (missingAtt && !state.planDateAll ? "—" : actual) + " / " + plannedWorkers, missingAtt ? attHint : ("นับคนมาจริงทั้งทีมจากเช็กชื่อ · " + attHint), missingAtt ? "amber" : "emerald", "คน") +
-        kpiCard("ปิดงานเรียบร้อย", done + " · " + donePct + "%", "จากแผนที่แสดงอยู่", "emerald", "✓") +
-        kpiCard("ติดปัญหา / เลื่อน", String(delayed), delayed ? "ต้องตามงานที่เลื่อน" : "ยังไม่มีรายการติดปัญหา", delayed ? "rose" : "navy", "!") +
+        kpiCard("รายการแผนงาน", String(rows.length), "เสร็จแล้ว " + done + " รายการ", "navy", "list") +
+        kpiCard("คนมาจริง / คนตามแผน", (missingAtt && !state.planDateAll ? "—" : actual) + " / " + plannedWorkers, missingAtt ? attHint : ("นับคนมาจริงทั้งทีมจากเช็กชื่อ · " + attHint), missingAtt ? "amber" : "emerald", "users") +
+        kpiCard("ปิดงานเรียบร้อย", done + " · " + donePct + "%", "จากแผนที่แสดงอยู่", "emerald", "check") +
+        kpiCard("ติดปัญหา / เลื่อน", String(delayed), delayed ? "ต้องตามงานที่เลื่อน" : "ยังไม่มีรายการติดปัญหา", delayed ? "rose" : "navy", "alert") +
       "</section>" +
       '<section class="card"><div class="card-head"><h2>ตารางแผนงาน' + (state.planDateAll ? "ทุกวัน" : "วันที่ " + date) + '</h2><span class="note num">' + rows.length + " รายการ</span></div>" +
         '<p class="note plan-scroll-hint">เลื่อนตารางไปทางขวาเพื่อดูสถานะและปุ่มจัดการ</p>' +
