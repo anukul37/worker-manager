@@ -106,9 +106,15 @@ const cssSrc = fs.readFileSync(path.join(__dirname, "..", "styles.css"), "utf8")
 assert(appSrc.indexOf('["summary", "สรุป & พิมพ์รายงาน"]') >= 0, "attendance page should add the summary and print tab");
 assert(appSrc.indexOf("window.print()") >= 0, "summary tab should print or save PDF with window.print");
 assert(appSrc.indexOf("เข้าไปแก้ไข") >= 0, "history rows should offer a jump back to daily check-in");
-assert(appSrc.indexOf("รายงานสรุปการทำงานคนงาน") >= 0, "print header should use the approved Thai report title");
+assert(appSrc.indexOf("รายงานสรุปการทำงานและจ่ายค่าแรงคนงาน") >= 0, "print header should use the approved Thai report title");
+assert(appSrc.indexOf("โครงการ/ทีม") >= 0 && appSrc.indexOf("จำนวนคน") >= 0, "print header should include the two-column metadata strip");
 assert(cssSrc.indexOf("@media print") >= 0 && cssSrc.indexOf(".att-print-sign") >= 0, "print stylesheet should include A4 report and signature block");
+assert(cssSrc.indexOf("size: A4 portrait") >= 0, "print page should be A4 portrait");
+assert(cssSrc.indexOf("grid-template-columns: repeat(4, 1fr) !important") >= 0, "print KPI cards should stay in a compact 4-column row");
+assert(cssSrc.indexOf("overflow: visible !important") >= 0, "print tables should not keep a horizontal scrollbar");
+assert(cssSrc.indexOf("break-inside: avoid") >= 0 && cssSrc.indexOf("page-break-inside: avoid") >= 0, "signature block should stay together on one page");
 assert(cssSrc.indexOf("ผู้จัดทำ") < 0, "signature labels belong in the report markup");
 assert(appSrc.indexOf("ผู้จัดทำ") >= 0 && appSrc.indexOf("ผู้รับเงิน") >= 0 && appSrc.indexOf("ผู้อนุมัติ") >= 0, "print report should include the three signature roles");
+assert(appSrc.indexOf("ลงชื่อ ................................") >= 0 && appSrc.indexOf("( ................................ )") >= 0 && appSrc.indexOf("วันที่ ....../....../..........") >= 0, "signature block should include sign, name, and date lines");
 
 console.log("attendance summary tests passed:", passed);
