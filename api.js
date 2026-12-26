@@ -411,6 +411,113 @@
     });
   }
 
+  function attendancePeriodSummary(data, options) {
+    const opts = options || {};
+    const start = String(opts.start || "");
+    const end = String(opts.end || "");
+    const teamId = String(opts.teamId || "");
+    const siteId = String(opts.siteId || "");
+    const workerId = String(opts.workerId || "");
+    const teams = data.teams || [];
+    const sites = data.sites || [];
+    const teamMap = {};
+    const siteMap = {};
+    teams.forEach(function (team) { teamMap[team.id] = team; });
+    sites.forEach(function (site) { siteMap[site.id] = site; });
+
+    const workers = (data.workers || []).filter(function (worker) {
+      if (!worker || worker.active === false) return false;
+      if (workerId && worker.id !== workerId) return false;
+      if (teamId && worker.teamId !== teamId) return false;
+      if (siteId) {
+        const team = teamMap[worker.teamId];
+        if (!team || team.siteId !== siteId) return false;
+      }
+      return true;
+    });
+    const workerMap = {};
+    workers.forEach(function (worker) { workerMap[worker.id] = worker; });
+
+    const people = workers.map(function (worker) {
+      let present = 0;
+      let half = 0;
+      let absent = 0;
+      (data.attendance || []).forEach(function (row) {
+        if (row.workerId !== worker.id) return;
+        if (start && row.date < start) return;
+        if (end && row.date > end) return;
+        if (row.status === "present") present += 1;
+        else if (row.status === "half") half += 1;
+        else if (row.status === "absent") absent += 1;
+      });
+      const pay = workerPayrollView(data, worker, start, end);
+      const hasPay = Boolean(pay.wage || pay.bonus || pay.advanced);
+      const status = pay.remain > 0 ? "ค้างจ่าย" : (hasPay ? "จ่ายแล้ว" : "ยังไม่มีรายการ");
+      return {
+        worker: worker,
+        team: teamMap[worker.teamId] || null,
+        present: present,
+        half: half,
+        absent: absent,
+        otHours: pay.otHours,
+        wage: pay.wage,
+        bonus: pay.bonus,
+        advanced: pay.advanced,
+        net: pay.net,
+        remain: pay.remain,
+        status: status
+      };
+    });
+
+    const totals = people.reduce(function (acc, row) {
+      acc.present += row.present;
+      acc.half += row.half;
+      acc.absent += row.absent;
+      acc.otHours += row.otHours;
+      acc.wage += row.wage;
+      acc.bonus += row.bonus;
+      acc.advanced += row.advanced;
+      acc.net += row.net;
+      acc.remain += row.remain;
+      return acc;
+    }, { present: 0, half: 0, absent: 0, otHours: 0, wage: 0, bonus: 0, advanced: 0, net: 0, remain: 0 });
+
+    const historyMap = {};
+    (data.attendance || []).forEach(function (row) {
+      if (!workerMap[row.workerId]) return;
+      if (start && row.date < start) return;
+      if (end && row.date > end) return;
+      const team = teamMap[row.teamId] || teamMap[(workerMap[row.workerId] || {}).teamId] || null;
+      const key = String(row.date || "") + "|" + String((team && team.id) || row.teamId || "");
+      if (!historyMap[key]) {
+        historyMap[key] = {
+          date: row.date,
+          teamId: (team && team.id) || row.teamId || "",
+          teamName: team ? team.name : "ไม่ระบุทีม",
+          siteName: team && siteMap[team.siteId] ? siteMap[team.siteId].name : "-",
+          present: 0,
+          half: 0,
+          absent: 0,
+          otHours: 0,
+          wage: 0
+        };
+      }
+      const item = historyMap[key];
+      if (row.status === "present") item.present += 1;
+      else if (row.status === "half") item.half += 1;
+      else if (row.status === "absent") item.absent += 1;
+      item.otHours += Number(row.otHours) || 0;
+      item.wage += Number(row.wage) || 0;
+    });
+    const history = Object.keys(historyMap).map(function (key) { return historyMap[key]; }).sort(function (a, b) {
+      const dateCmp = String(b.date || "").localeCompare(String(a.date || ""));
+      if (dateCmp) return dateCmp;
+      return String(a.teamName || "").localeCompare(String(b.teamName || ""), "th");
+    });
+
+    return { people: people, totals: totals, history: history };
+  }
+
   function unsettledAdvancesForWorker(data, workerId, start, end) {
     return (data.advances || []).filter(function (adv) {
       const day = String(adv.createdAt || "").slice(0, 10);
@@ -429,6 +536,20 @@
     return (data.transactions || []).filter(function (t) {
       return t.type === "expense" && t.status !== "pending" && !isLaborAccrualTx(t);
     }).reduce(function (s, t) { return s + (Number(t.amount) || 0); }, 0);
+  }
+
+  function sortFinanceLedgerRows(rows, source) {
+    const order = {};
+    (source || rows || []).forEach(function (tx, index) {
+      if (tx && tx.id != null && order[tx.id] == null) order[tx.id] = index;
+    });
+    return (rows || []).slice().sort(function (a, b) {
+      const dateCmp = String((b && b.date) || "").localeCompare(String((a && a.date) || ""));
+      if (dateCmp) return dateCmp;
+      const createdCmp = String((b && b.createdAt) || "").localeCompare(String((a && a.createdAt) || ""));
+      if (createdCmp) return createdCmp;
+      return (order[b && b.id] || 0) - (order[a && a.id] || 0);
+    });
   }
 
   function financeCategoryBreakdown(transactions, type) {
@@ -2473,9 +2594,11 @@
     wageBreakdown: wageBreakdown,
     workerPeriodPay: workerPeriodPay,
     workerPayrollView: workerPayrollView,
+    attendancePeriodSummary: attendancePeriodSummary,
     isPayrollDateSettled: isPayrollDateSettled,
     financeExpenseTotal: financeExpenseTotal,
     financeCategoryBreakdown: financeCategoryBreakdown,
+    sortFinanceLedgerRows: sortFinanceLedgerRows,
     categoryNameById: categoryNameById,
     isLaborAccrualTx: isLaborAccrualTx,
     todayIso: todayIso,
