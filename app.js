@@ -4,15 +4,26 @@
  */
 (function () {
   const NAV = [
-    { id: "overview", label: "ภาพรวม", sub: "สรุปกำลังคน ค่าแรง และงานที่รออนุมัติ", icon: "home" },
-    { id: "attendance", label: "เช็กชื่อประจำวัน", sub: "ติ๊กมา ครึ่งวัน ขาด และ OT ได้ในคลิกเดียว", icon: "check" },
-    { id: "plans", label: "แผนงานรายวัน", sub: "วางแผนทีม ติดตามสถานะ และเทียบคนมาจริงกับแผน", icon: "plan" },
-    { id: "construction", label: "งานก่อสร้าง", sub: "ความคืบหน้ารายเฟส งบค่าแรง และรูปหน้างาน", icon: "build" },
-    { id: "contracts", label: "งานเหมา", sub: "ทะเบียนสัญญา งวดงาน ประกันผลงาน และ VO", icon: "file" },
-    { id: "advances", label: "ค่าแรงคนงาน", sub: "สรุปจ่ายค่าแรง เบิกเงินรายคน และเงินเพิ่มพิเศษ", icon: "cash" },
-    { id: "finance", label: "รายรับ–รายจ่าย", sub: "เงินเข้า เงินออก หมวดหมู่ และกระแสเงินสดรายไซต์", icon: "ledger" },
-    { id: "setup", label: "ฐานข้อมูล", sub: "ไซต์ คนงาน เรท OT บัญชี และหมวดหมู่รายรับ–รายจ่าย", icon: "users" }
+    { id: "overview", label: "ภาพรวม", sub: "สรุปกำลังคน ค่าแรง และงานที่รออนุมัติ", icon: "home", group: "งานประจำวัน" },
+    { id: "attendance", label: "เช็กชื่อประจำวัน", sub: "ติ๊กมา ครึ่งวัน ขาด และ OT ได้ในคลิกเดียว", icon: "check", group: "งานประจำวัน" },
+    { id: "plans", label: "แผนงานรายวัน", sub: "วางแผนทีม ติดตามสถานะ และเทียบคนมาจริงกับแผน", icon: "plan", group: "งานประจำวัน" },
+    { id: "construction", label: "งานก่อสร้าง", sub: "ความคืบหน้ารายเฟส งบค่าแรง และรูปหน้างาน", icon: "build", group: "ไซต์และสัญญา" },
+    { id: "contracts", label: "งานเหมา", sub: "ทะเบียนสัญญา งวดงาน ประกันผลงาน และ VO", icon: "file", group: "ไซต์และสัญญา" },
+    { id: "advances", label: "ค่าแรงคนงาน", sub: "สรุปจ่ายค่าแรง เบิกเงินรายคน และเงินเพิ่มพิเศษ", icon: "cash", group: "การเงิน" },
+    { id: "finance", label: "รายรับ–รายจ่าย", sub: "เงินเข้า เงินออก หมวดหมู่ และกระแสเงินสดรายไซต์", icon: "ledger", group: "การเงิน" },
+    { id: "setup", label: "ฐานข้อมูล", sub: "ไซต์ คนงาน เรท OT บัญชี และหมวดหมู่รายรับ–รายจ่าย", icon: "users", group: "ระบบ" }
   ];
+
+  const TOP_ACTIONS = {
+    overview: { label: "+ เพิ่มงานใหม่", view: "setup", focus: "jobForm" },
+    attendance: { label: "สรุป & พิมพ์รายงาน", view: "attendance", attTab: "summary" },
+    plans: { label: "+ วางแผนงาน", view: "plans", planTab: "form" },
+    construction: { label: "+ เพิ่มงานใหม่", view: "setup", focus: "jobForm" },
+    contracts: { label: "+ เพิ่มงานใหม่", view: "setup", focus: "jobForm" },
+    advances: { label: "เบิกเงินรายคน", view: "advances", payTab: "advances" },
+    finance: { label: "+ บันทึกใหม่", view: "finance", finTab: "new" },
+    setup: { label: "+ เพิ่มคนงาน", view: "setup", focus: "workerForm" }
+  };
 
   const ICONS = {
     home: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>',
@@ -23,6 +34,27 @@
     cash: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>',
     ledger: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5h16v14H4z"/><path d="M8 9h8M8 13h5M8 17h8"/></svg>',
     users: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.4"/><path d="M16 19a4.5 4.5 0 0 1 4.5-4"/></svg>'
+  };
+
+  const KPI_ICONS = {
+    users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18.5c.4-3 2.6-4.7 5.5-4.7s5.1 1.7 5.5 4.7"/><circle cx="9.5" cy="8" r="3"/><path d="M16.2 7.2c1.5.3 2.6 1.5 2.8 3.1"/><path d="M15.2 4.8h5.2l-.6 2.4h-4z"/></svg>',
+    wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.2"/><path d="M3 10h18"/><circle cx="16.5" cy="14.5" r="1.1"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M12 8v4.4"/><circle cx="12" cy="16.2" r="0.7" fill="currentColor"/></svg>',
+    trend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16.5 9.2 11l3.4 3.2L20 7.5"/><path d="M14.5 7.5H20V13"/></svg>',
+    calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3.5v3M16 3.5v3M4 10h16"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M12 8v4.2l2.6 1.6"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>',
+    minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 12h12"/></svg>',
+    sum: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6h10L11 12l6 6H7"/></svg>',
+    in: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/></svg>',
+    out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/></svg>',
+    list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 7h12M8 12h12M8 17h12"/><circle cx="4.5" cy="7" r="0.8" fill="currentColor"/><circle cx="4.5" cy="12" r="0.8" fill="currentColor"/><circle cx="4.5" cy="17" r="0.8" fill="currentColor"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.2 17 19 7.5"/></svg>'
+  };
+
+  const META_ICONS = {
+    user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3"/><path d="M5.5 19a6.5 6.5 0 0 1 13 0"/></svg>',
+    calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3.5v3M16 3.5v3M4 10h16"/></svg>'
   };
 
   const DEFAULT_PHASES = ["งานดิน/ฐานราก", "โครงสร้าง ค.ส.ล.", "ก่ออิฐ/ฉาบปูน", "กระเบื้อง/สถาปัตย์", "ระบบไฟ/ประปา"];
@@ -45,12 +77,14 @@
     attSummaryView: "people",
     hideNormal: false,
     siteId: "",
+    overviewJobFilter: "active",
     progPhaseName: "",
     newPhaseName: "",
     contractSiteId: "",
     contractId: "",
     advanceFilter: "all",
     advanceWorkerQuery: "",
+    advanceListQuery: "",
     advanceWorkerId: "",
     advanceTeamId: "",
     advanceType: "wage",
@@ -353,6 +387,22 @@
     return ({ wage: "เบิกล่วงหน้าค่าแรง", contract: "เบิกงวดงานเหมา", emergency: "เบิกฉุกเฉิน" })[type] || type;
   }
 
+  function advanceDateLabel(advance) {
+    return String((advance && (advance.createdAt || advance.updatedAt)) || "").slice(0, 10);
+  }
+
+  function advanceListHaystack(advance) {
+    const worker = workerById(advance.workerId);
+    return [
+      worker ? worker.name : "",
+      worker ? worker.code : "",
+      advance.workerId || "",
+      advance.note || "",
+      advanceTypeLabel(advance.type),
+      statusLabel(advance.status)
+    ].join(" ").toLowerCase();
+  }
+
   function voTypeLabel(type) {
     return ({ add: "งานเพิ่ม", reduce: "งานลด", fix: "งานแก้ไข" })[type] || type;
   }
@@ -459,8 +509,14 @@
   }
 
   function renderNav() {
+    let lastGroup = "";
     const html = NAV.map(function (item) {
-      return '<button type="button" data-view="' + item.id + '" class="' + (state.view === item.id ? "active" : "") + '">' +
+      let prefix = "";
+      if (item.group && item.group !== lastGroup) {
+        prefix = '<div class="nav-group-label">' + item.group + "</div>";
+        lastGroup = item.group;
+      }
+      return prefix + '<button type="button" data-view="' + item.id + '" class="' + (state.view === item.id ? "active" : "") + '">' +
         ICONS[item.icon] + "<span>" + item.label + "</span></button>";
     }).join("");
     $("sideNav").innerHTML = html;
@@ -501,12 +557,138 @@
     pill.className = "pill " + cls;
     pill.innerHTML = '<span class="dot"></span><span class="pill-label-full">' + label + '</span><span class="pill-label-short">' + short + "</span>";
     pill.title = live ? "คิวซิงค์ข้อมูล" : label;
+    const topAction = $("topActionBtn");
+    const action = TOP_ACTIONS[state.view] || TOP_ACTIONS.overview;
+    if (topAction) {
+      topAction.hidden = false;
+      topAction.textContent = action.label;
+    }
   }
 
-  function kpiCard(label, value, hint, tone, icon) {
+  function runTopAction() {
+    const action = TOP_ACTIONS[state.view] || TOP_ACTIONS.overview;
+    if (action.view) state.view = action.view;
+    if (action.attTab) state.attendanceTab = action.attTab;
+    if (action.planTab) state.planTab = action.planTab;
+    if (action.payTab) state.payrollTab = action.payTab;
+    if (action.finTab) state.financeTab = action.finTab;
+    if (action.focus === "jobForm" || action.focus === "workerForm") state.setupTab = "registry";
+    location.hash = state.view;
+    render();
+    if (action.focus && $(action.focus)) $(action.focus).scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function kpiIcon(name) {
+    return KPI_ICONS[name] || KPI_ICONS.trend;
+  }
+
+  function kpiCard(label, value, hint, tone, icon, pill) {
     return '<article class="card kpi"><div class="kpi-top"><div><div class="label">' + label +
-      '</div><div class="value num">' + value + '</div></div><div class="badge-ico ' + tone + '">' + icon +
-      '</div></div><div class="hint">' + hint + "</div></article>";
+      '</div><div class="value num">' + value + '</div></div><div class="badge-ico ' + tone + '">' + kpiIcon(icon) +
+      '</div></div><div class="kpi-foot">' +
+      (pill ? '<span class="kpi-pill ' + esc(pill.tone || tone) + '">' + pill.text + "</span>" : "") +
+      '<span class="hint">' + hint + "</span></div></article>";
+  }
+
+  function siteCustomerLabel(site) {
+    if (!site) return "";
+    const contract = (state.data.contracts || []).find(function (c) { return c.siteId === site.id; });
+    if (contract && contract.title) return contract.title;
+    const income = (state.data.transactions || []).find(function (t) {
+      return t.siteId === site.id && t.type === "income" && t.counterparty;
+    });
+    return income ? income.counterparty : (site.location || "");
+  }
+
+  function latestSiteProgressNote(site) {
+    if (!site) return "";
+    const logs = (state.data.progressLogs || []).filter(function (l) { return l.siteId === site.id; });
+    logs.sort(function (a, b) {
+      return String(b.date || b.createdAt || "").localeCompare(String(a.date || a.createdAt || ""));
+    });
+    if (logs[0] && logs[0].note) return logs[0].note;
+    const contract = (state.data.contracts || []).find(function (c) { return c.siteId === site.id; });
+    if (contract) {
+      const milestones = (state.data.milestones || []).filter(function (m) { return m.contractId === contract.id; });
+      const pending = milestones.find(function (m) { return m.status !== "paid"; }) || milestones[milestones.length - 1];
+      if (pending) return pending.name + (pending.dueDate ? " · ครบกำหนด " + pending.dueDate : "");
+    }
+    const phases = sitePhases(site);
+    const current = phases.filter(function (p) { return Number(p.progress) < 100; })[0] || phases[phases.length - 1];
+    if (current) return current.name + " · " + (current.progress || 0) + "%";
+    return site.dueDate ? "กำหนดส่งมอบ " + site.dueDate : "";
+  }
+
+  function siteProgressStatus(site) {
+    const progress = Number(site && site.progress) || 0;
+    if (site && site.status === "completed") return { key: "completed", label: "ส่งมอบแล้ว" };
+    if (progress >= 100) return { key: "completed", label: "เสร็จแล้ว" };
+    if (site && site.dueDate && site.dueDate < today() && progress < 100) return { key: "rejected", label: "เลยกำหนด" };
+    return { key: "active", label: "กำลังทำ" };
+  }
+
+  function openJobProgress(siteId) {
+    const site = siteById(siteId);
+    if (!site) return;
+    if (site.type === "contract") {
+      state.view = "contracts";
+      state.contractSiteId = site.id;
+      const contract = (state.data.contracts || []).find(function (c) { return c.siteId === site.id; });
+      if (contract) state.contractId = contract.id;
+    } else if (usesConstructionPhases(site.type)) {
+      state.view = "construction";
+      state.siteId = site.id;
+      state.progPhaseName = "";
+    } else {
+      state.view = "plans";
+      state.planSite = site.id;
+    }
+    location.hash = state.view;
+    render();
+  }
+
+  function overviewJobsHtml() {
+    const filter = state.overviewJobFilter || "active";
+    const sites = (state.data.sites || []).slice().sort(function (a, b) {
+      return (Number(b.progress) || 0) - (Number(a.progress) || 0);
+    });
+    const visible = sites.filter(function (site) {
+      if (filter === "all") return true;
+      return site.status !== "completed";
+    });
+    const activeCount = sites.filter(function (site) { return site.status !== "completed"; }).length;
+    const avg = visible.length
+      ? Math.round(visible.reduce(function (s, site) { return s + (Number(site.progress) || 0); }, 0) / visible.length)
+      : 0;
+    const rows = visible.map(function (site) {
+      const progress = Math.max(0, Math.min(100, Number(site.progress) || 0));
+      const status = siteProgressStatus(site);
+      const customer = siteCustomerLabel(site);
+      const note = latestSiteProgressNote(site);
+      const fill = progress >= 75 ? "high" : (progress >= 40 ? "mid" : "low");
+      return '<button class="job-progress-row" data-open-job="' + esc(site.id) + '" type="button">' +
+        '<div class="job-progress-top"><div class="job-progress-who"><strong>' + esc(site.name) + "</strong>" +
+        (customer ? '<span class="note">' + esc(customer) + "</span>" : "") +
+        '</div><div class="job-progress-side"><span class="status ' + esc(status.key) + '"><i></i>' + esc(status.label) +
+        '</span><span class="job-progress-chevron" aria-hidden="true">›</span></div></div>' +
+        '<div class="job-progress-bar"><div class="progress job-fill ' + fill + '"><span style="width:' + progress + '%"></span></div>' +
+        '<b class="num">' + progress + "%</b></div>" +
+        '<div class="job-progress-meta"><span class="job-type-badge">' + esc(workTypeLabel(site.type)) + "</span>" +
+        (site.foreman ? '<span class="job-meta-item">' + META_ICONS.user + esc(site.foreman) + "</span>" : "") +
+        (site.dueDate ? '<span class="job-meta-item">' + META_ICONS.calendar + esc(site.dueDate) + "</span>" : "") +
+        "</div>" +
+        (note ? '<div class="job-progress-note">' + esc(note) + "</div>" : "") +
+      "</button>";
+    }).join("");
+    return (
+      '<section class="job-progress-card"><div class="card-head job-progress-head"><h2>ความคืบหน้าของงาน</h2>' +
+        '<span class="note num">' + visible.length + " งาน · เฉลี่ย " + avg + "%</span></div>" +
+        '<div class="filter-pills job-progress-filters">' +
+          '<button class="chip filter-pill' + (filter === "active" ? " on" : "") + '" data-job-filter="active" type="button">กำลังทำ (' + activeCount + ")</button>" +
+          '<button class="chip filter-pill' + (filter === "all" ? " on" : "") + '" data-job-filter="all" type="button">ทั้งหมด (' + sites.length + ")</button>" +
+        "</div>" +
+        '<div class="job-progress-list">' + (rows || '<div class="card empty">ยังไม่มีงานตามตัวกรองนี้</div>') + "</div></section>"
+    );
   }
 
   function overviewHtml() {
@@ -547,11 +729,12 @@
 
     return (
       '<section class="grid kpi-grid">' +
-        kpiCard("มาทำงานวันนี้", present + " / " + workers.length + " คน", Object.keys(teamsToday).length + " ทีมมีบันทึกวันนี้", "emerald", "👷") +
-        kpiCard("ค่าแรงรายวันสัปดาห์นี้", baht(weekWage), "นับตั้งแต่วันจันทร์ถึงวันนี้", "amber", "฿") +
-        kpiCard("งานเบิกรายคนรออนุมัติ", '<span class="count-badge">' + pending.length + "</span> " + baht(pendingSum), "รายการที่ยังไม่ได้อนุมัติ", "rose", "!") +
-        kpiCard("ความคืบหน้าเฉลี่ยของไซต์", avgProgress + "%", data.sites.length + " ไซต์ในระบบ", "navy", "%") +
+        kpiCard("มาทำงานวันนี้", present + " / " + workers.length + " คน", Object.keys(teamsToday).length + " ทีมมีบันทึกวันนี้", "emerald", "users", { tone: "emerald", text: (workers.length ? Math.round((present / workers.length) * 100) : 0) + "% มาทำงาน" }) +
+        kpiCard("ค่าแรงรายวันสัปดาห์นี้", baht(weekWage), "นับตั้งแต่วันจันทร์ถึงวันนี้", "amber", "wallet") +
+        kpiCard("งานเบิกรายคนรออนุมัติ", baht(pendingSum), "รายการที่ยังไม่ได้อนุมัติ", "rose", "alert", { tone: "rose", text: pending.length + " รายการรอ" }) +
+        kpiCard("ความคืบหน้าเฉลี่ยของไซต์", avgProgress + "%", data.sites.length + " ไซต์ในระบบ", "navy", "trend") +
       "</section>" +
+      overviewJobsHtml() +
       '<section class="card"><div class="card-head"><h2>ทางลัดหน้างาน</h2></div><div class="actions">' +
         '<button class="btn primary" data-go="setup" data-focus="jobForm" type="button">+ เพิ่มงานใหม่</button>' +
         '<button class="btn" data-go="setup" data-focus="workerForm" type="button">+ เพิ่มคนงาน</button>' +
@@ -561,7 +744,7 @@
       "</div></section>" +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>สถานะทีมวันนี้</h2><span class="note">' + esc(today()) + "</span></div>" +
-          '<div class="table-wrap"><table><thead><tr><th>ทีม</th><th>ไซต์</th><th>โฟร์แมน</th><th>มา/ทั้งหมด</th><th>ขาด</th><th>ครึ่งวัน</th><th>OT</th><th>สถานะ</th></tr></thead><tbody>' +
+          '<div class="table-wrap"><table><thead><tr><th>ทีม</th><th>ไซต์</th><th>โฟร์แมน</th><th class="num">มา/ทั้งหมด</th><th class="num">ขาด</th><th class="num">ครึ่งวัน</th><th class="num">OT</th><th>สถานะ</th></tr></thead><tbody>' +
           teamRows + "</tbody></table></div></article>" +
         '<article class="card"><div class="card-head"><h2>สัดส่วนต้นทุนแรงงาน</h2></div><div class="chart-box"><canvas id="costDonut"></canvas></div></article>' +
       "</section>" +
@@ -610,7 +793,7 @@
           laborRows.push({ label: workTypeLabel(key), value: labor[key] || 0 });
         }
       });
-      const donutColors = ["#0F172A", "#D97706", "#059669", "#2563EB", "#7C3AED", "#DB2777", "#0F766E"];
+      const donutColors = ["#1A73E8", "#0EA5E9", "#059669", "#F59E0B", "#E11D48", "#6366F1", "#0F766E"];
       state.charts.push(new Chart(donut, {
         type: "doughnut",
         data: {
@@ -627,8 +810,8 @@
         data: {
           labels: rows.map(function (r) { return r.name; }),
           datasets: [
-            { label: "ค่าแรงรายวัน", data: rows.map(function (r) { return r.daily; }), backgroundColor: "#D97706", borderRadius: 8 },
-            { label: "งวดงานเหมา", data: rows.map(function (r) { return r.contract; }), backgroundColor: "#0F172A", borderRadius: 8 }
+            { label: "ค่าแรงรายวัน", data: rows.map(function (r) { return r.daily; }), backgroundColor: "#1A73E8", borderRadius: 6 },
+            { label: "งวดงานเหมา", data: rows.map(function (r) { return r.contract; }), backgroundColor: "#94A3B8", borderRadius: 6 }
           ]
         },
         options: {
@@ -807,10 +990,10 @@
         "</div>" +
         '<p class="note" style="margin:10px 0 0">' + esc(range.label) + " · " + esc(range.start) + " ถึง " + esc(range.end) + " · " + esc(scopeLabel) + "</p></section>" +
         '<section class="grid kpi-grid">' +
-          kpiCard("วันทำงานรวม", (totals.present + totals.half) + " วัน", "มา " + totals.present + " · ครึ่งวัน " + totals.half + " · ขาด " + totals.absent, "navy", "วัน") +
-          kpiCard("ชั่วโมง OT รวม", totals.otHours + " ชม.", "รวมทุกคนตามตัวกรอง", "amber", "OT") +
-          kpiCard("ค่าแรง + OT + เงินเพิ่มรวม", money(totals.wage + totals.bonus), "ค่าแรง " + money(totals.wage) + " · เงินเพิ่ม " + money(totals.bonus), "emerald", "฿") +
-          kpiCard("หักเบิก / ยอดสุทธิ", money(totals.net), "หักเบิก " + money(totals.advanced) + " · ค้างจ่าย " + money(totals.remain), "rose", "Σ") +
+          kpiCard("วันทำงานรวม", (totals.present + totals.half) + " วัน", "มา " + totals.present + " · ครึ่งวัน " + totals.half + " · ขาด " + totals.absent, "navy", "calendar") +
+          kpiCard("ชั่วโมง OT รวม", totals.otHours + " ชม.", "รวมทุกคนตามตัวกรอง", "amber", "clock") +
+          kpiCard("ค่าแรง + OT + เงินเพิ่มรวม", money(totals.wage + totals.bonus), "ค่าแรง " + money(totals.wage) + " · เงินเพิ่ม " + money(totals.bonus), "emerald", "wallet") +
+          kpiCard("หักเบิก / ยอดสุทธิ", money(totals.net), "หักเบิก " + money(totals.advanced) + " · ค้างจ่าย " + money(totals.remain), "rose", "sum") +
         "</section>" +
         '<section class="card att-no-print"><div class="subtabs">' +
           [["people", "สรุปรายคน"], ["history", "ประวัติเช็กชื่อรายวัน"]].map(function (item) {
@@ -873,12 +1056,12 @@
       const otHours = Number(a.otHours || 0);
       const yesterdayText = y ? statusLabel(y.status) + (y.otHours ? " · OT " + y.otHours + " ชม." : "") : "";
       const yesterdayHtml = y
-        ? '<div class="yesterday has-note">เมื่อวาน: ' + yesterdayText + "</div>"
-        : '<div class="yesterday is-empty">เมื่อวาน: ยังไม่มีบันทึก</div>';
+        ? '<span class="yesterday has-note">เมื่อวาน: ' + yesterdayText + "</span>"
+        : '<span class="yesterday is-empty">เมื่อวาน: ยังไม่มีบันทึก</span>';
       const rateLabel = w.dailyRate ? baht(w.dailyRate) : "งานเหมา";
       return '<article class="worker-row" data-worker="' + esc(w.id) + '">' +
         '<div class="worker-meta"><strong>' + esc(w.name) + "</strong>" +
-        '<small class="worker-meta-full">' + esc(w.code) + " · " + esc(w.role) + " · ค่าแรง " + rateLabel + "</small>" +
+        '<small class="worker-meta-full">' + esc(w.code) + " · " + esc(w.role) + " · " + rateLabel + "</small>" +
         '<small class="worker-meta-compact">' + esc(w.code) + " · " + rateLabel +
           (w.role ? '<span class="worker-role-mobile"> · ' + esc(w.role) + "</span>" : "") +
           (y ? ' · เมื่อวาน ' + statusLabel(y.status) : "") + "</small>" +
@@ -897,9 +1080,9 @@
             return '<option value="' + h + '"' + (otHours === h ? " selected" : "") + ">OT " + h + " ชม.</option>";
           }).join("") +
         "</select></label>" +
+        (a.id ? '<button class="btn sm rose att-del" data-del-att="' + esc(a.id) + '" data-att-name="' + esc(w.name) + '" type="button" aria-label="ลบบันทึก">ลบ</button>' : "") +
         "</div>" +
         '<div class="wage-preview num">' + (w.dailyRate ? money(wage) : "งานเหมา") + "</div>" +
-        (a.id ? '<div class="row-actions"><button class="btn sm rose" data-del-att="' + esc(a.id) + '" data-att-name="' + esc(w.name) + '" type="button">ลบบันทึก</button></div>' : "") +
       "</article>";
     }).join("");
 
@@ -1214,10 +1397,10 @@
         '<button class="btn sm" data-go="setup" data-setup-tab="wages" data-focus="otSettingsCard" type="button">แก้เรทในหน้าฐานข้อมูล</button>' +
       '</div><p class="note" style="margin:10px 0 0">' + esc(range.label) + " · " + esc(range.start) + " ถึง " + esc(range.end) + "</p></section>" +
       '<section class="grid kpi-grid">' +
-        kpiCard("ค่าแรงปกติ + OT", money(totals.base + totals.otPay), "OT " + totals.otHours + " ชม. · " + money(totals.otPay), "amber", "฿") +
-        kpiCard("เงินเพิ่มพิเศษรวม", money(totals.bonus), rows.filter(function (r) { return r.pay.bonus > 0; }).length + " คนได้รับเงินเพิ่ม", "emerald", "+") +
-        kpiCard("หักเงินเบิกรายคน", money(totals.advanced), "รวมรายการรออนุมัติ อนุมัติแล้ว และหักแล้ว", "rose", "−") +
-        kpiCard("ยอดสุทธิต้องจ่าย", money(totals.payableRemain), "คงเหลือที่ต้องจ่ายจริง · จ่ายแล้ว " + money(totals.paidNet), "navy", "Σ") +
+        kpiCard("ค่าแรงปกติ + OT", money(totals.base + totals.otPay), "OT " + totals.otHours + " ชม. · " + money(totals.otPay), "amber", "wallet") +
+        kpiCard("เงินเพิ่มพิเศษรวม", money(totals.bonus), rows.filter(function (r) { return r.pay.bonus > 0; }).length + " คนได้รับเงินเพิ่ม", "emerald", "plus") +
+        kpiCard("หักเงินเบิกรายคน", money(totals.advanced), "รวมรายการรออนุมัติ อนุมัติแล้ว และหักแล้ว", "rose", "minus") +
+        kpiCard("ยอดสุทธิต้องจ่าย", money(totals.payableRemain), "คงเหลือที่ต้องจ่ายจริง · จ่ายแล้ว " + money(totals.paidNet), "navy", "sum") +
       "</section>" +
       '<section class="card"><div class="card-head"><h2>จ่ายค่าแรง / ปิดยอด</h2><span class="note">ใช้ได้แม้ยังไม่ถึงรอบบิล เช่น งานเสร็จก่อนกำหนด</span></div>' +
         '<p class="note">ยอดที่กดจ่ายที่นี่คือเงินคงเหลือหลังหักเบิก และจะถูกบันทึกเป็นรายจ่ายในหน้ารายรับ–รายจ่าย คู่กับรายการเบิกรายคนที่จ่ายไปแล้ว</p>' +
@@ -1229,7 +1412,7 @@
         '<div class="pay-legend"><span><i class="pay-base"></i>ค่าแรงปกติ</span><span><i class="pay-ot"></i>OT</span><span><i class="pay-bonus"></i>เงินเพิ่ม</span></div>' +
         '<div class="pay-bars">' + (bars || '<div class="empty">ยังไม่มียอดค่าแรงในช่วงนี้</div>') + "</div></section>" +
       '<section class="card"><div class="card-head"><h2>สรุปรายคน</h2><span class="note num">' + rows.length + " คน</span></div>" +
-        '<div class="table-wrap"><table class="compact payroll-table"><thead><tr><th>คนงาน</th><th>ทีม</th><th>วันมา</th><th>ค่าแรงปกติ</th><th>OT (ชม.)</th><th>สูตร OT ที่ใช้</th><th>ค่า OT</th><th>เงินเพิ่ม</th><th>หักเบิก</th><th>จ่ายสุทธิ</th><th>จ่ายแล้ว</th><th>คงเหลือ</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        '<div class="table-wrap payroll-table-desktop"><table class="compact payroll-table"><thead><tr><th>คนงาน</th><th>ทีม</th><th class="num">วันมา</th><th class="num">ค่าแรงปกติ</th><th class="num">OT (ชม.)</th><th>สูตร OT ที่ใช้</th><th class="num">ค่า OT</th><th class="num">เงินเพิ่ม</th><th class="num">หักเบิก</th><th class="num">จ่ายสุทธิ</th><th class="num">จ่ายแล้ว</th><th class="num">คงเหลือ</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
           (rows.length ? rows.map(function (r) {
             return "<tr><td><strong>" + esc(r.worker.name) + "</strong><div class='note'>" + esc(r.worker.code) + "</div></td><td>" +
               esc(r.team ? r.team.name : "—") + "</td><td class='num'>" + r.pay.days + "</td><td class='num'>" + money(r.pay.base) +
@@ -1241,7 +1424,18 @@
               (r.pay.remain > 0 ? '<button class="btn sm emerald" data-pay-worker="' + esc(r.worker.id) + '" type="button">จ่ายค่าแรง</button>' : "—") +
               "</td></tr>";
           }).join("") : '<tr><td colspan="14" class="empty">ไม่พบคนงานตามตัวกรอง</td></tr>') +
-        "</tbody></table></div></section>"
+        "</tbody></table></div>" +
+        '<div class="payroll-people-mobile">' +
+          (rows.length ? rows.map(function (r) {
+            return '<article class="advance-card payroll-person-row"><div class="advance-card-top"><div class="advance-who"><strong>' +
+              esc(r.worker.name) + '</strong><span class="note">' + esc(r.worker.code) + " · " + esc(r.team ? r.team.name : "—") +
+              " · มา " + r.pay.days + " วัน</span></div><span class='status " + (r.pay.remain > 0 ? "pending" : "approved") + "'>" +
+              esc(r.pay.status) + "</span></div><div class='advance-card-bottom'><b class='num'>" + money(r.pay.remain) +
+              "</b><div class='actions'>" +
+              (r.pay.remain > 0 ? '<button class="btn sm emerald" data-pay-worker="' + esc(r.worker.id) + '" type="button">จ่ายค่าแรง</button>' : "") +
+              "</div></div></article>";
+          }).join("") : '<div class="empty">ไม่พบคนงานตามตัวกรอง</div>') +
+        "</div></section>"
     );
   }
 
@@ -1263,11 +1457,15 @@
     const advanced = selected ? advancedThisPeriod(selected.id) : 0;
     const remain = earned - advanced;
     const over = selected && state.advanceAmount > remain;
+    const listQ = String(state.advanceListQuery || "").trim().toLowerCase();
     const filtered = state.data.advances.filter(function (a) {
       if (state.advanceFilter !== "all" && a.status !== state.advanceFilter) return false;
-      if (!state.advanceTeamId) return true;
-      const w = workerById(a.workerId);
-      return w && w.teamId === state.advanceTeamId;
+      if (state.advanceTeamId) {
+        const w = workerById(a.workerId);
+        if (!(w && w.teamId === state.advanceTeamId)) return false;
+      }
+      if (!listQ) return true;
+      return advanceListHaystack(a).indexOf(listQ) >= 0;
     });
 
     return (
@@ -1306,21 +1504,23 @@
         "</div>" +
         (state.advanceSlip ? '<div class="thumbs"><button type="button" data-lightbox="' + esc(state.advanceSlip) + '" data-title="สลิป"><img src="' + esc(state.advanceSlip) + '" alt="สลิป"></button></div>' : "") +
         '<div class="save-bar"><button class="btn finance-new-btn" id="saveAdvance" type="button">ส่งคำขอเบิก</button></div>' +
-      '</article><article class="card"><div class="card-head"><h2>รายการเบิกล่าสุด / คิวอนุมัติ</h2><button class="btn emerald sm" id="approveAll" type="button">อนุมัติทั้งหมดที่รอ</button></div>' +
+      '</article><article class="card advance-queue-card"><div class="card-head"><h2>รายการเบิกล่าสุด / คิวอนุมัติ</h2><button class="btn emerald sm" id="approveAll" type="button">อนุมัติทั้งหมดที่รอ</button></div>' +
         '<div class="filter-pills">' +
           [["all", "ทั้งหมด"], ["pending", "รออนุมัติ"], ["approved", "อนุมัติแล้ว"], ["deducted", "หักรอบจ่ายแล้ว"], ["rejected", "ไม่อนุมัติ"]].map(function (f) {
             return '<button class="chip filter-pill' + (state.advanceFilter === f[0] ? " on" : "") + '" data-filter="' + f[0] + '" type="button">' + f[1] + "</button>";
           }).join("") +
         "</div>" +
-        '<div class="advance-list" style="margin-top:12px">' +
+        '<input id="advListSearch" class="search advance-list-search" placeholder="ค้นหาชื่อ/รหัสคนงาน..." value="' + esc(state.advanceListQuery || "") + '">' +
+        '<div class="advance-list">' +
           (filtered.length ? filtered.map(function (a) {
             const w = workerById(a.workerId);
-            return '<article class="advance-card"><div class="advance-card-top"><div><strong>' + esc(w ? w.name : a.workerId) +
-              "</strong><div class='note'>" + esc(w ? w.code : "") + " · " + advanceTypeLabel(a.type) +
-              (a.note ? " · " + esc(a.note) : "") + "</div></div><span class='status " + esc(a.status) + "'>" + statusLabel(a.status) +
-              "</span></div><div class='advance-card-top'><b class='num'>" + baht(a.amount) + "</b><div class='actions'>" +
+            const meta = [w ? w.code : "", advanceDateLabel(a), advanceTypeLabel(a.type), a.note || ""].filter(Boolean).join(" · ");
+            return '<article class="advance-card"><div class="advance-card-top"><div class="advance-who"><strong>' + esc(w ? w.name : a.workerId) +
+              '</strong><span class="note">' + esc(meta) +
+              "</span></div><span class='status " + esc(a.status) + "'>" + statusLabel(a.status) +
+              "</span></div><div class='advance-card-bottom'><b class='num'>" + baht(a.amount) + "</b><div class='actions'>" +
               (a.slipPhoto ? '<button class="btn sm" data-lightbox="' + esc(a.slipPhoto) + '" data-title="สลิป" type="button">ดูสลิป</button>' : "") +
-              (a.status === "pending" ? '<button class="btn sm emerald" data-adv="' + a.id + '" data-status="approved" type="button">อนุมัติ</button><button class="btn sm rose" data-adv="' + a.id + '" data-status="rejected" type="button">ปฏิเสธ</button>' : "") +
+              (a.status === "pending" ? '<button class="btn sm emerald" data-adv="' + a.id + '" data-status="approved" type="button">อนุมัติ</button><button class="btn sm rose" data-adv="' + a.id + '" data-status="rejected" type="button">ไม่อนุมัติ</button>' : "") +
               (a.status === "approved" ? '<button class="btn sm" data-adv="' + a.id + '" data-status="deducted" type="button">หักรอบจ่ายแล้ว</button>' : "") +
               '<button class="btn sm" data-edit-adv="' + esc(a.id) + '" type="button">แก้ไข</button>' +
               '<button class="btn sm rose" data-del-adv="' + esc(a.id) + '" type="button">ลบ</button>' +
@@ -1393,7 +1593,7 @@
       "</section>" +
       '<section class="card"><div class="card-head"><h2>สัดส่วนเงินเพิ่มตามประเภท</h2></div><div class="pay-bars">' + catBars + "</div></section>" +
       '<section class="card"><div class="card-head"><h2>รายการเงินเพิ่มพิเศษรอบนี้</h2><span class="note num">' + periodBonuses.length + " รายการ</span></div>" +
-        '<div class="table-wrap"><table class="compact"><thead><tr><th>วันที่</th><th>คนงาน</th><th>ประเภท</th><th>เหตุผล</th><th>จำนวน</th><th></th></tr></thead><tbody>' +
+        '<div class="table-wrap bonus-period-desktop"><table class="compact"><thead><tr><th>วันที่</th><th>คนงาน</th><th>ประเภท</th><th>เหตุผล</th><th>จำนวน</th><th></th></tr></thead><tbody>' +
           (periodBonuses.length ? periodBonuses.map(function (b) {
             const w = workerById(b.workerId);
             return "<tr><td>" + esc(b.date) + "</td><td>" + esc(w ? w.name : b.workerId) + "</td><td>" + esc(MockData.bonusCategoryLabel(b.category)) +
@@ -1401,7 +1601,18 @@
               "</td><td><div class='row-actions'><button class='btn sm' data-edit-bonus='" + esc(b.id) + "' type='button'>แก้ไข</button>" +
               "<button class='btn sm rose' data-del-bonus='" + esc(b.id) + "' type='button'>ลบ</button></div></td></tr>";
           }).join("") : '<tr><td colspan="6" class="empty">ยังไม่มีเงินเพิ่มในรอบนี้</td></tr>') +
-        "</tbody></table></div></section>"
+        "</tbody></table></div>" +
+        '<div class="bonus-period-mobile">' +
+          (periodBonuses.length ? periodBonuses.map(function (b) {
+            const w = workerById(b.workerId);
+            return '<article class="advance-card"><div class="advance-card-top"><div class="advance-who"><strong>' +
+              esc(w ? w.name : b.workerId) + '</strong><span class="note">' + esc(w ? w.code : "") + " · " + esc(b.date) +
+              " · " + esc(MockData.bonusCategoryLabel(b.category)) + (b.reason ? " · " + esc(b.reason) : "") +
+              "</span></div></div><div class='advance-card-bottom'><b class='num'>" + money(b.amount) +
+              "</b><div class='actions'><button class='btn sm' data-edit-bonus='" + esc(b.id) + "' type='button'>แก้ไข</button>" +
+              "<button class='btn sm rose' data-del-bonus='" + esc(b.id) + "' type='button'>ลบ</button></div></div></article>";
+          }).join("") : '<div class="empty">ยังไม่มีเงินเพิ่มในรอบนี้</div>') +
+        "</div></section>"
     );
   }
 
@@ -1413,15 +1624,15 @@
         '<div class="advance-list" style="margin-top:12px">' +
           (rows.length ? rows.map(function (p) {
             const people = (p.items || []).map(function (item) { return item.workerName || item.workerId; }).join(", ");
-            return '<article class="advance-card payroll-history-card"><div class="advance-card-top"><div><strong>' +
-              esc(p.paidAt) + " · " + money(p.totalAmount) + "</strong><div class='note'>" +
+            return '<article class="advance-card payroll-history-card"><div class="advance-card-top"><div class="advance-who"><strong>' +
+              esc(p.paidAt) + "</strong><span class='note'>" +
               esc(p.periodStart) + " ถึง " + esc(p.periodEnd) + " · " + esc(accountName(p.accountId)) +
-              " · " + (p.workerCount || (p.items || []).length) + " คน</div><div class='note'>" + esc(people || "—") +
-              (p.note ? " · " + esc(p.note) : "") + "</div></div><span class='status " + (p.status === "voided" ? "rejected" : "approved") + "'>" +
+              " · " + (p.workerCount || (p.items || []).length) + " คน · " + esc(people || "—") +
+              (p.note ? " · " + esc(p.note) : "") +
+              "</span></div><span class='status " + (p.status === "voided" ? "rejected" : "approved") + "'>" +
               (p.status === "voided" ? "ยกเลิกแล้ว" : "จ่ายแล้ว") +
-              "</span></div><div class='advance-card-top'><div class='note'>" +
-              (p.voidedAt ? "ยกเลิกเมื่อ " + esc(String(p.voidedAt).slice(0, 10)) : "บันทึกเมื่อ " + esc(String(p.createdAt || "").slice(0, 10))) +
-              "</div><div class='actions'>" +
+              "</span></div><div class='advance-card-bottom'><b class='num'>" + money(p.totalAmount) +
+              "</b><div class='actions'>" +
               (p.slipPhoto ? '<button class="btn sm" data-lightbox="' + esc(p.slipPhoto) + '" data-title="สลิปจ่ายค่าแรง" type="button">ดูสลิป</button>' : "") +
               (p.status !== "voided" ? '<button class="btn sm rose" data-void-payout="' + esc(p.id) + '" type="button">ยกเลิกการจ่าย</button>' : "") +
               "</div></div></article>";
@@ -1586,7 +1797,7 @@
   }
 
   function financeDonutColor(index) {
-    const colors = ["#EA580C", "#0F172A", "#0F766E", "#D97706", "#0369A1", "#BE123C", "#4338CA", "#4D7C0F"];
+    const colors = ["#E11D48", "#1A73E8", "#0F766E", "#F59E0B", "#0369A1", "#BE123C", "#6366F1", "#4D7C0F"];
     return colors[index % colors.length];
   }
 
@@ -1618,10 +1829,10 @@
         '<button class="btn sm" id="exportFinanceCsv2" type="button">ส่งออก CSV</button>' +
       "</div></section>" +
       '<section class="grid kpi-grid">' +
-        kpiCard("รายรับจริง (รับเงินแล้ว)", baht(income), rows.filter(function (t) { return t.type === "income" && t.status !== "pending"; }).length + " รายการ", "emerald", "↑") +
-        kpiCard("รายจ่ายจริง (จ่ายแล้ว)", baht(expense), rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).length + " รายการ", "amber", "↓") +
-        kpiCard("คงเหลือสุทธิ (กำไรเงินสด)", baht(income - expense), "รายรับจริง − รายจ่ายจริง", "navy", "฿") +
-        kpiCard("รายการรอดำเนินการ (รอรับ / รอจ่าย)", pending.length + " · " + baht(pendingSum), "ยังไม่ตัดยอดเงินสด", "rose", "!") +
+        kpiCard("รายรับจริง (รับเงินแล้ว)", baht(income), rows.filter(function (t) { return t.type === "income" && t.status !== "pending"; }).length + " รายการ", "emerald", "in") +
+        kpiCard("รายจ่ายจริง (จ่ายแล้ว)", baht(expense), rows.filter(function (t) { return t.type === "expense" && t.status !== "pending"; }).length + " รายการ", "amber", "out") +
+        kpiCard("คงเหลือสุทธิ (กำไรเงินสด)", baht(income - expense), "รายรับจริง − รายจ่ายจริง", "navy", "wallet") +
+        kpiCard("รายการรอดำเนินการ (รอรับ / รอจ่าย)", pending.length + " · " + baht(pendingSum), "ยังไม่ตัดยอดเงินสด", "rose", "alert") +
       "</section>" +
       '<section class="card"><p class="note">รายจ่ายค่าแรงนับเฉพาะเงินที่จ่ายออกจริง คือเงินเบิกรายคน และยอดจ่ายค่าแรงสุทธิหลังหักเบิก ค่าแรงจากเช็กชื่อและเงินเพิ่มพิเศษยังไม่ถูกนับจนกว่าจะกดจ่ายค่าแรง</p></section>' +
       financeCategoryBreakdownHtml(rows) +
@@ -1632,7 +1843,7 @@
       "</section>" +
       '<section class="grid two-col">' +
         '<article class="card"><div class="card-head"><h2>กระแสเงินสดสุทธิรายไซต์</h2></div><div class="chart-box"><canvas id="finSiteBars"></canvas></div></article>' +
-        '<article class="card"><div class="card-head"><h2>สรุปยอดบัญชี</h2><button class="btn sm" data-go="setup" data-setup-tab="financeLists" data-focus="financeListsCard" type="button">จัดการในฐานข้อมูล</button></div><div class="table-wrap"><table class="compact"><thead><tr><th>บัญชี</th><th>เงินเข้า</th><th>เงินออก</th><th>คงเหลือ</th></tr></thead><tbody>' +
+        '<article class="card"><div class="card-head"><h2>สรุปยอดบัญชี</h2><button class="btn sm" data-go="setup" data-setup-tab="financeLists" data-focus="financeListsCard" type="button">จัดการในฐานข้อมูล</button></div><div class="table-wrap"><table class="compact"><thead><tr><th>บัญชี</th><th class="num">เงินเข้า</th><th class="num">เงินออก</th><th class="num">คงเหลือ</th></tr></thead><tbody>' +
           (accountRows || '<tr><td colspan="4" class="empty">ยังไม่มีบัญชี</td></tr>') +
         "</tbody></table></div></article>" +
       "</section>"
@@ -1667,7 +1878,7 @@
       '<div class="subtotal-bar"><span>รายรับ <b class="amount-in num">' + baht(inn) + "</b></span><span>รายจ่าย <b class='amount-out num'>" + baht(out) +
         "</b></span><span>สุทธิ <b class='num'>" + baht(inn - out) + "</b></span></div>" +
       '<p class="note finance-edit-note">รายการที่บันทึกเองแก้ไขและลบได้ ส่วนรายการที่ดึงอัตโนมัติให้แก้ที่งานต้นทาง เช่น จ่ายค่าแรง เบิกรายคน หรืองวดงาน</p>' +
-      '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>วันที่</th><th>ไซต์งาน</th><th>รายการ / คู่ค้า</th><th>หมวดหมู่</th><th>ที่มา</th><th>บัญชี</th><th>สลิป</th><th>สถานะ</th><th>จำนวนเงิน</th><th></th></tr></thead><tbody>' +
+      '<div class="table-wrap" style="margin-top:12px"><table class="compact"><thead><tr><th>วันที่</th><th>ไซต์งาน</th><th>รายการ / คู่ค้า</th><th>หมวดหมู่</th><th>ที่มา</th><th>บัญชี</th><th>สลิป</th><th>สถานะ</th><th class="num">จำนวนเงิน</th><th></th></tr></thead><tbody>' +
         (rows.length ? rows.map(function (t) {
           const site = siteById(t.siteId);
           const acc = (state.data.accounts || []).find(function (a) { return a.id === t.accountId; });
@@ -2145,8 +2356,8 @@
         data: {
           labels: labels,
           datasets: [
-            { label: "รายรับ", data: labels.map(function (m) { return months[m].income; }), backgroundColor: "#0F766E", borderRadius: 8 },
-            { label: "รายจ่าย", data: labels.map(function (m) { return months[m].expense; }), backgroundColor: "#EA580C", borderRadius: 8 }
+            { label: "รายรับ", data: labels.map(function (m) { return months[m].income; }), backgroundColor: "#1A73E8", borderRadius: 6 },
+            { label: "รายจ่าย", data: labels.map(function (m) { return months[m].expense; }), backgroundColor: "#F43F5E", borderRadius: 6 }
           ]
         },
         options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { font: { family: "IBM Plex Sans Thai" } } } } }
@@ -2194,7 +2405,7 @@
         type: "bar",
         data: {
           labels: siteRows.map(function (r) { return r.name; }),
-          datasets: [{ label: "คงเหลือสุทธิ", data: siteRows.map(function (r) { return r.net; }), backgroundColor: "#0F766E", borderRadius: 8 }]
+          datasets: [{ label: "คงเหลือสุทธิ", data: siteRows.map(function (r) { return r.net; }), backgroundColor: "#1A73E8", borderRadius: 6 }]
         },
         options: { maintainAspectRatio: false, plugins: { legend: { display: false } } }
       }));
@@ -2580,10 +2791,10 @@
         '<label class="toggle"><input id="planDelayedOnly" type="checkbox"' + (state.planDelayedOnly ? " checked" : "") + "> เฉพาะติดปัญหา / เลื่อน</label>" +
       "</div></section>" +
       '<section class="grid kpi-grid">' +
-        kpiCard("รายการแผนงาน", String(rows.length), "เสร็จแล้ว " + done + " รายการ", "navy", "☰") +
-        kpiCard("คนมาจริง / คนตามแผน", (missingAtt && !state.planDateAll ? "—" : actual) + " / " + plannedWorkers, missingAtt ? attHint : ("นับคนมาจริงทั้งทีมจากเช็กชื่อ · " + attHint), missingAtt ? "amber" : "emerald", "คน") +
-        kpiCard("ปิดงานเรียบร้อย", done + " · " + donePct + "%", "จากแผนที่แสดงอยู่", "emerald", "✓") +
-        kpiCard("ติดปัญหา / เลื่อน", String(delayed), delayed ? "ต้องตามงานที่เลื่อน" : "ยังไม่มีรายการติดปัญหา", delayed ? "rose" : "navy", "!") +
+        kpiCard("รายการแผนงาน", String(rows.length), "เสร็จแล้ว " + done + " รายการ", "navy", "list") +
+        kpiCard("คนมาจริง / คนตามแผน", (missingAtt && !state.planDateAll ? "—" : actual) + " / " + plannedWorkers, missingAtt ? attHint : ("นับคนมาจริงทั้งทีมจากเช็กชื่อ · " + attHint), missingAtt ? "amber" : "emerald", "users") +
+        kpiCard("ปิดงานเรียบร้อย", done + " · " + donePct + "%", "จากแผนที่แสดงอยู่", "emerald", "check") +
+        kpiCard("ติดปัญหา / เลื่อน", String(delayed), delayed ? "ต้องตามงานที่เลื่อน" : "ยังไม่มีรายการติดปัญหา", delayed ? "rose" : "navy", "alert") +
       "</section>" +
       '<section class="card"><div class="card-head"><h2>ตารางแผนงาน' + (state.planDateAll ? "ทุกวัน" : "วันที่ " + date) + '</h2><span class="note num">' + rows.length + " รายการ</span></div>" +
         '<p class="note plan-scroll-hint">เลื่อนตารางไปทางขวาเพื่อดูสถานะและปุ่มจัดการ</p>' +
@@ -2706,8 +2917,8 @@
       data: {
         labels: labels,
         datasets: [
-          { label: "คนตามแผน", data: planned, backgroundColor: "#0B2545", borderRadius: 8 },
-          { label: "คนมาจริง", data: actual, backgroundColor: "#0F766E", borderRadius: 8 }
+          { label: "คนตามแผน", data: planned, backgroundColor: "#94A3B8", borderRadius: 6 },
+          { label: "คนมาจริง", data: actual, backgroundColor: "#1A73E8", borderRadius: 6 }
         ]
       },
       options: {
@@ -3490,6 +3701,7 @@
       });
     });
 
+    if (state.view === "overview") bindOverview();
     if (state.view === "attendance") bindAttendance();
     if (state.view === "plans") bindPlans();
     if (state.view === "construction") bindConstruction();
@@ -3498,6 +3710,22 @@
     if (state.view === "finance") bindFinance();
     if (state.view === "setup") bindSetup();
     bindEntityCrud();
+  }
+
+  function bindOverview() {
+    const view = $("view");
+    view.querySelectorAll("[data-job-filter]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.overviewJobFilter = btn.getAttribute("data-job-filter") || "active";
+        state.preserveScroll = true;
+        render();
+      });
+    });
+    view.querySelectorAll("[data-open-job]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        openJobProgress(btn.getAttribute("data-open-job"));
+      });
+    });
   }
 
   function bindAttendance() {
@@ -3992,13 +4220,39 @@
     });
   }
 
+  function keepAdvanceListInView() {
+    const anchor = $("advListSearch");
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const minTop = 56;
+    const maxTop = Math.round(window.innerHeight * 0.42);
+    if (rect.top < minTop || rect.top > maxTop) {
+      window.scrollTo(0, Math.max(0, rect.top + window.scrollY - minTop));
+    }
+  }
+
   function bindAdvances() {
-    if ($("advTeam")) $("advTeam").addEventListener("change", function () { state.advanceTeamId = this.value; render(); });
+    if ($("advTeam")) $("advTeam").addEventListener("change", function () {
+      state.advanceTeamId = this.value;
+      state.preserveScroll = true;
+      render();
+      keepAdvanceListInView();
+    });
     $("advSearch").addEventListener("input", function () {
       state.advanceWorkerQuery = this.value;
       const pos = this.selectionStart;
+      state.preserveScroll = true;
       render();
       const el = $("advSearch");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    });
+    if ($("advListSearch")) $("advListSearch").addEventListener("input", function () {
+      state.advanceListQuery = this.value;
+      const pos = this.selectionStart;
+      state.preserveScroll = true;
+      render();
+      keepAdvanceListInView();
+      const el = $("advListSearch");
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
     $("view").querySelectorAll("[data-pick-worker]").forEach(function (btn) {
@@ -4046,7 +4300,12 @@
       }).catch(function () {});
     });
     $("view").querySelectorAll("[data-filter]").forEach(function (btn) {
-      btn.addEventListener("click", function () { state.advanceFilter = btn.getAttribute("data-filter"); render(); });
+      btn.addEventListener("click", function () {
+        state.advanceFilter = btn.getAttribute("data-filter");
+        state.preserveScroll = true;
+        render();
+        keepAdvanceListInView();
+      });
     });
     $("approveAll").addEventListener("click", function () {
       runSave(this, function () { return API.mutate("batchApproveAdvances", {}); }, "บันทึกสำเร็จ ✓ อนุมัติรายการที่รอทั้งหมดแล้ว").catch(function () {});
@@ -4558,6 +4817,7 @@
       $("drawerBack").classList.remove("open");
     });
     $("settingsBtn").addEventListener("click", openSettings);
+    if ($("topActionBtn")) $("topActionBtn").addEventListener("click", runTopAction);
     $("modePill").addEventListener("click", function () { openSyncQueue().catch(function () {}); });
     if ($("closeSyncQueueBtn")) $("closeSyncQueueBtn").addEventListener("click", closeSyncQueue);
     if ($("syncQueueModal")) $("syncQueueModal").addEventListener("click", function (ev) { if (ev.target === $("syncQueueModal")) closeSyncQueue(); });
