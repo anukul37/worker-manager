@@ -813,7 +813,55 @@
       plan("PL-014", 1, "S-05", "T-05", "", "เทพื้นชั้น 1 โซนกลาง", "เทพื้นให้ได้ระดับตามแบบ", 5, "คอนกรีตผสมเสร็จ เครื่องจี้", "planned", ""),
       plan("PL-015", 2, "S-01", "T-06", "ระบบไฟ/ประปา", "เดินท่อประปาห้องน้ำชั้น 1", "เดินท่อน้ำดีและน้ำทิ้งให้ครบ", 6, "ท่อ PVC กาวท่อ", "planned", ""),
       plan("PL-016", 2, "S-03", "T-03", "กระเบื้อง/สถาปัตย์", "ฉาบเก็บงานผนังโซน A", "เก็บมุมและรอยต่อผนัง", 6, "ปูนฉาบ เกรียง", "planned", "")
+    ].concat(createMonthPlanSeed_(today));
+  }
+
+  function createMonthPlanSeed_(today) {
+    const now = new Date().toISOString();
+    const templates = [
+      ["S-01", "T-01", "โครงสร้าง ค.ส.ล.", "ตั้งแบบเสาชั้น 2 ฝั่งทิศตะวันออก", "ตั้งแบบให้ได้ดิ่งครบ 4 ต้น", 6, "ไม้แบบ นั่งร้าน"],
+      ["S-02", "T-02", "ก่ออิฐ/ฉาบปูน", "ฉาบหยาบผนังโถงชั้น 1", "ฉาบโถงให้ได้แนวระดับ", 5, "ปูนฉาบ เกรียง"],
+      ["S-03", "T-03", "ก่ออิฐ/ฉาบปูน", "ก่ออิฐผนังโซน C", "ก่อผนังโซน C ให้ได้ดิ่ง", 6, "อิฐมวลเบา ปูนก่อ"],
+      ["S-04", "T-04", "", "เก็บเศษวัสดุและจัดลานกองของ", "เคลียร์ทางเดินรถให้โล่ง", 4, "รถเข็น ถุงมือ"],
+      ["S-05", "T-05", "", "ผูกเหล็กคานชั้น 1", "ผูกเหล็กคานให้ครบก่อนเท", 5, "เหล็กเส้น ลวดผูก"],
+      ["S-01", "T-06", "ระบบไฟ/ประปา", "เดินท่อร้อยสายไฟชั้น 2", "เดินท่อห้องนอนใหญ่ให้ครบ", 5, "ท่อ PVC ข้อต่อ"]
     ];
+    const rows = [];
+    let seq = 17;
+    for (let offset = -25; offset <= 5; offset += 1) {
+      if (offset >= -2 && offset <= 2) continue;
+      const date = addDays(today, offset);
+      const dow = new Date(date + "T12:00:00").getDay();
+      if (dow === 0) continue;
+      const count = offset === -8 ? 4 : (dow === 6 ? 1 : (Math.abs(offset) % 3 === 0 ? 3 : 2));
+      for (let i = 0; i < count; i += 1) {
+        const tpl = templates[(Math.abs(offset) + i) % templates.length];
+        let status = "planned";
+        let blocker = "";
+        if (offset < 0) status = (offset === -8 && i === 0) ? "delayed" : "done";
+        if (offset === -8 && i === 0) blocker = "ฝนตกหนัก เลื่อนงานฉาบไปวันถัดไป";
+        if (offset > 0 && i === 0 && offset % 4 === 0) status = "doing";
+        const id = "PL-" + String(seq).padStart(3, "0");
+        seq += 1;
+        rows.push({
+          id: id,
+          date: date,
+          siteId: tpl[0],
+          teamId: tpl[1],
+          phase: tpl[2],
+          shift: "08:00–17:00",
+          taskTitle: tpl[3],
+          targetNote: tpl[4],
+          plannedWorkers: tpl[5],
+          materials: tpl[6],
+          status: status,
+          blockerNote: blocker,
+          createdAt: date + "T07:30:00",
+          updatedAt: now
+        });
+      }
+    }
+    return rows;
   }
 
   function defaultCategories() {

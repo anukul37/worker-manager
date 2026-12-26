@@ -237,6 +237,14 @@
             if (!parsed.workTypes) shaped.workTypes = workTypesOf(shaped);
             if (!parsed.payrollPayouts) shaped.payrollPayouts = seed.payrollPayouts || [];
           }
+          if (shaped.dailyPlans && shaped.dailyPlans.length && shaped.dailyPlans.length < 20) {
+            const seedPlans = (global.MockData.createSeed().dailyPlans || []);
+            const have = {};
+            shaped.dailyPlans.forEach(function (p) { have[p.id] = true; });
+            seedPlans.forEach(function (p) {
+              if (!have[p.id]) shaped.dailyPlans.push(p);
+            });
+          }
           syncAutoTransactionsLocal(shaped);
           saveDemo(shaped);
           return shaped;
