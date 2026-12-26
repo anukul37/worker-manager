@@ -2684,14 +2684,22 @@
     return dates;
   }
 
-  function shortSiteLabel(site, fallback) {
-    const name = site && site.name ? site.name : (fallback || "");
-    if (name.indexOf("บางนา") >= 0 && name.indexOf("รายวัน") >= 0) return "รายวันบางนา";
-    if (name.indexOf("บางนา") >= 0) return "บางนา";
-    if (name.indexOf("โกดัง") >= 0) return "โกดัง";
-    if (name.indexOf("เหมา") >= 0) return "งานเหมา";
-    if (name.indexOf("ลาดพร้าว") >= 0) return "ลาดพร้าว";
-    return name.length > 12 ? name.slice(0, 11) + "…" : name;
+  function planChipLabel(plan) {
+    const task = String((plan && (plan.taskTitle || plan.targetNote)) || "").trim();
+    if (task) return task;
+    const site = siteById(plan && plan.siteId);
+    return (site && site.name) || (plan && plan.siteId) || "แผนงาน";
+  }
+
+  function planChipTitle(plan) {
+    const site = siteById(plan && plan.siteId);
+    const task = String((plan && plan.taskTitle) || "").trim();
+    const target = String((plan && plan.targetNote) || "").trim();
+    const bits = [];
+    if (task) bits.push(task);
+    if (target && target !== task) bits.push(target);
+    if (site && site.name) bits.push(site.name);
+    return bits.join(" · ") || planChipLabel(plan);
   }
 
   function actualWorkersOn(date, teamId) {
@@ -2849,12 +2857,9 @@
       const visible = items.slice(0, 3);
       const extra = items.length - visible.length;
       const pills = visible.map(function (p) {
-        const site = siteById(p.siteId);
-        const label = shortSiteLabel(site, p.siteId);
-        return '<div class="plan-pill ' + esc(p.status) + '" title="' + esc(p.taskTitle) + '">' +
+        return '<div class="plan-pill ' + esc(p.status) + '" title="' + esc(planChipTitle(p)) + '">' +
           '<i class="plan-dot ' + esc(p.status) + '"></i>' +
-          '<span class="plan-pill-label">' + esc(label) + "</span>" +
-          '<span class="plan-pill-count num">' + (p.plannedWorkers || 0) + " คน</span></div>";
+          '<span class="plan-pill-label">' + esc(planChipLabel(p)) + "</span></div>";
       }).join("");
       const dots = items.slice(0, 4).map(function (p) {
         return '<i class="plan-dot ' + esc(p.status) + '"></i>';

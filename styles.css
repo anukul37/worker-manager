@@ -1344,19 +1344,13 @@ tr:last-child td { border-bottom: 0; }
 .plan-pill.done { background: #f0fdfa; border-color: #ccfbf1; }
 .plan-pill.delayed { background: #fff1f2; border-color: #ffe4e6; }
 .plan-pill-label {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
   color: var(--ink);
-}
-.plan-pill-count {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 650;
-  white-space: nowrap;
 }
 .plan-cal-more {
   color: var(--primary);
