@@ -158,6 +158,27 @@
     </div>
   </div>
 
+  <div class="modal-back" id="entityEditModal">
+    <div class="modal wide" role="dialog" aria-labelledby="entityEditTitle">
+      <div class="card-head">
+        <h3 id="entityEditTitle">แก้ไขรายการ</h3>
+        <button class="btn sm" id="closeEntityEditBtn" type="button">ปิด</button>
+      </div>
+      <div id="entityEditBody"></div>
+    </div>
+  </div>
+
+  <div class="modal-back" id="entityDeleteModal">
+    <div class="modal" role="dialog" aria-labelledby="entityDeleteTitle">
+      <h3 id="entityDeleteTitle">ยืนยันการลบ</h3>
+      <p class="note" id="entityDeleteBody">ต้องการลบรายการนี้หรือไม่</p>
+      <div class="actions" style="margin-top:14px">
+        <button class="btn" id="cancelEntityDeleteBtn" type="button">ยกเลิก</button>
+        <button class="btn rose" id="confirmEntityDeleteBtn" type="button">ยืนยันลบ</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-back" id="lightboxModal">
     <div class="modal wide lightbox" role="dialog" aria-label="ดูรูปภาพ">
       <div class="card-head">

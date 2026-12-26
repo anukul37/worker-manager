@@ -49,7 +49,29 @@
     saveWorkType: "เพิ่มประเภทงาน",
     addWorker: "เพิ่มคนงาน",
     bulkAddWorkers: "นำเข้าคนงานจำนวนมาก",
-    updateWorker: "แก้ไขข้อมูลคนงาน"
+    updateWorker: "แก้ไขข้อมูลคนงาน",
+    updateSite: "แก้ไขงาน / ไซต์",
+    saveSiteDetails: "แก้ไขงาน / ไซต์",
+    deleteSite: "ลบงาน / ไซต์",
+    deleteWorker: "ลบคนงาน",
+    updateWorkType: "แก้ไขประเภทงาน",
+    deleteWorkType: "ลบประเภทงาน",
+    updateTeam: "แก้ไขทีม",
+    deleteTeam: "ลบทีม",
+    deleteAttendance: "ลบบันทึกเช็กชื่อ",
+    updateTeamLog: "แก้ไขผลงานทีม",
+    deleteTeamLog: "ลบบันทึกผลงานทีม",
+    updateProgressLog: "แก้ไขความคืบหน้า",
+    deleteProgressLog: "ลบบันทึกความคืบหน้า",
+    updateContract: "แก้ไขสัญญา",
+    deleteContract: "ลบสัญญา",
+    updateMilestone: "แก้ไขงวดงาน",
+    deleteMilestone: "ลบงวดงาน",
+    updateVariation: "แก้ไขงานเพิ่ม-ลด",
+    deleteVariation: "ลบงานเพิ่ม-ลด",
+    updateAdvance: "แก้ไขรายการเบิก",
+    deleteAdvance: "ลบรายการเบิก",
+    updateBonus: "แก้ไขเงินเพิ่มพิเศษ"
   };
 
   function clone(value) {
@@ -244,6 +266,9 @@
     }
     if (action === "updateSitePhase") return "phase:" + (payload.siteId || "") + ":" + (payload.phaseName || "");
     if (action === "updateWorker" && payload.id) return "worker:" + payload.id;
+    if (action === "updateSite" && (payload.id || payload.siteId)) return "site:" + (payload.id || payload.siteId);
+    if (action === "updateTeam" && payload.id) return "team:" + payload.id;
+    if (action === "updateContract" && payload.id) return "contract:" + payload.id;
     if (action === "saveWorkerRatesBatch") return "worker-rates";
     if (action === "updateDailyPlanStatus" && payload.id) return "plan-status:" + payload.id;
     if (action === "updateAdvanceStatus" && payload.id) return "adv-status:" + payload.id;
@@ -263,7 +288,7 @@
     if (err && err.permanent) return true;
     if (isTransientError(err)) return false;
     const msg = String(err && err.message ? err.message : err || "");
-    return /กรุณา|ไม่พบ|ไม่ถูกต้อง|ไม่รู้จัก|ซ้ำ|เต็ม|ลบได้เฉพาะ|แก้ไขได้เฉพาะ|ล็อกไว้|ต้องไม่|มีหมวดหมู่/.test(msg);
+    return /กรุณา|ไม่พบ|ไม่ถูกต้อง|ไม่รู้จัก|ซ้ำ|เต็ม|ลบได้เฉพาะ|แก้ไขได้เฉพาะ|ล็อกไว้|ต้องไม่|มีหมวดหมู่|ถูกใช้แล้ว|เริ่มต้นไม่ได้|หักรอบจ่าย/.test(msg);
   }
 
   function remapIds(value, idMap) {
