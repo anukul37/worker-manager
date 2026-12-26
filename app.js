@@ -4037,11 +4037,28 @@
     });
   }
 
+  function keepAdvanceListInView() {
+    const anchor = $("advListSearch");
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const minTop = 56;
+    const maxTop = Math.round(window.innerHeight * 0.42);
+    if (rect.top < minTop || rect.top > maxTop) {
+      window.scrollTo(0, Math.max(0, rect.top + window.scrollY - minTop));
+    }
+  }
+
   function bindAdvances() {
-    if ($("advTeam")) $("advTeam").addEventListener("change", function () { state.advanceTeamId = this.value; render(); });
+    if ($("advTeam")) $("advTeam").addEventListener("change", function () {
+      state.advanceTeamId = this.value;
+      state.preserveScroll = true;
+      render();
+      keepAdvanceListInView();
+    });
     $("advSearch").addEventListener("input", function () {
       state.advanceWorkerQuery = this.value;
       const pos = this.selectionStart;
+      state.preserveScroll = true;
       render();
       const el = $("advSearch");
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
@@ -4049,7 +4066,9 @@
     if ($("advListSearch")) $("advListSearch").addEventListener("input", function () {
       state.advanceListQuery = this.value;
       const pos = this.selectionStart;
+      state.preserveScroll = true;
       render();
+      keepAdvanceListInView();
       const el = $("advListSearch");
       if (el) { el.focus(); el.setSelectionRange(pos, pos); }
     });
@@ -4098,7 +4117,12 @@
       }).catch(function () {});
     });
     $("view").querySelectorAll("[data-filter]").forEach(function (btn) {
-      btn.addEventListener("click", function () { state.advanceFilter = btn.getAttribute("data-filter"); render(); });
+      btn.addEventListener("click", function () {
+        state.advanceFilter = btn.getAttribute("data-filter");
+        state.preserveScroll = true;
+        render();
+        keepAdvanceListInView();
+      });
     });
     $("approveAll").addEventListener("click", function () {
       runSave(this, function () { return API.mutate("batchApproveAdvances", {}); }, "บันทึกสำเร็จ ✓ อนุมัติรายการที่รอทั้งหมดแล้ว").catch(function () {});
