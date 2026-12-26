@@ -774,10 +774,13 @@
     return (
       '<div class="att-print-root">' +
         '<section class="att-print-header">' +
-          "<h2>รายงานสรุปการทำงานคนงาน</h2>" +
-          "<p>ชื่อโครงการ/ทีม: " + esc(scopeLabel) + "</p>" +
-          "<p>ช่วงวันที่: " + esc(range.start) + " ถึง " + esc(range.end) + "</p>" +
-          "<p>วันที่พิมพ์: " + esc(printDate) + "</p>" +
+          "<h2>รายงานสรุปการทำงานและจ่ายค่าแรงคนงาน</h2>" +
+          '<div class="att-print-meta">' +
+            "<div><span>โครงการ/ทีม</span><b>" + esc(scopeLabel) + "</b></div>" +
+            "<div><span>ช่วงวันที่</span><b>" + esc(range.start) + " ถึง " + esc(range.end) + "</b></div>" +
+            "<div><span>วันที่พิมพ์</span><b>" + esc(printDate) + "</b></div>" +
+            "<div><span>จำนวนคน</span><b>" + summary.people.length + " คน</b></div>" +
+          "</div>" +
         "</section>" +
         '<section class="card att-no-print"><div class="toolbar att-summary-filters">' +
           '<div class="seg" id="attSummaryPeriodSeg">' +
@@ -815,7 +818,7 @@
           }).join("") +
         "</div></section>" +
         '<section class="card att-summary-people' + (state.attSummaryView === "history" ? " att-screen-hide" : "") + '"><div class="card-head"><h2>สรุปรายคน (สำหรับพิมพ์จ่ายค่าแรง)</h2><span class="note num">' + summary.people.length + " คน</span></div>" +
-          '<div class="table-wrap"><table class="compact att-print-table"><thead><tr><th>ชื่อ</th><th>ตำแหน่ง</th><th>มา / ครึ่งวัน / ขาด</th><th>OT (ชม.)</th><th>ค่าแรงรวม</th><th>เงินเพิ่ม</th><th>หักเบิก</th><th>ยอดสุทธิ</th><th>สถานะ</th></tr></thead><tbody>' +
+          '<div class="table-wrap"><table class="compact att-print-table"><thead><tr><th>ชื่อ</th><th>ตำแหน่ง</th><th class="num">มา / ครึ่งวัน / ขาด</th><th class="num">OT (ชม.)</th><th class="num">ค่าแรงรวม</th><th class="num">เงินเพิ่ม</th><th class="num">หักเบิก</th><th class="num">ยอดสุทธิ</th><th>สถานะ</th></tr></thead><tbody>' +
             (peopleRows || '<tr><td colspan="9" class="empty">ไม่พบคนงานตามตัวกรอง</td></tr>') +
           '</tbody><tfoot><tr><th>รวมทั้งหมด</th><th></th><th class="num">' + totals.present + " / " + totals.half + " / " + totals.absent +
             '</th><th class="num">' + totals.otHours + '</th><th class="num">' + money(totals.wage) +
@@ -826,9 +829,9 @@
             (historyRows || '<tr><td colspan="6" class="empty">ยังไม่มีประวัติเช็กชื่อในช่วงนี้</td></tr>') +
           "</tbody></table></div></section>" +
         '<section class="att-print-sign">' +
-          '<div><b>ผู้จัดทำ</b><span></span><small>วันที่ ....................</small></div>' +
-          '<div><b>ผู้รับเงิน</b><span></span><small>วันที่ ....................</small></div>' +
-          '<div><b>ผู้อนุมัติ</b><span></span><small>วันที่ ....................</small></div>' +
+          "<div><b>ผู้จัดทำ</b><p>ลงชื่อ ................................</p><p>( ................................ )</p><p>วันที่ ....../....../..........</p></div>" +
+          "<div><b>ผู้รับเงิน</b><p>ลงชื่อ ................................</p><p>( ................................ )</p><p>วันที่ ....../....../..........</p></div>" +
+          "<div><b>ผู้อนุมัติ</b><p>ลงชื่อ ................................</p><p>( ................................ )</p><p>วันที่ ....../....../..........</p></div>" +
         "</section>" +
       "</div>"
     );
